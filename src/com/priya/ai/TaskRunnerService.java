@@ -33,18 +33,25 @@ public class TaskRunnerService extends Service {
 
     static void runSchedule(Context c, String id) { runSchedule(c, id, false); }
 
-    /** manual = "run now" from the owner: the schedule's own next time / status are left untouched. */
-    static void runSchedule(Context c, String id, boolean manual) {
-        Intent i = new Intent(c, TaskRunnerService.class).setAction(ACTION_SCHEDULE).putExtra("id", id).putExtra("manual", manual);
+    static void runSchedule(Context c, String id, boolean manual) { runSchedule(c, id, manual, manual ? "manual" : "alarm"); }
+
+    /**
+     * manual = "run now" from the owner: the schedule's own next time / status are left untouched.
+     * v37-sched: when Android refuses the foreground service (Android 12+: background start, inexact alarm,
+     * Android 15 dataSync limit) the run goes to ScheduleJobService instead of failing.
+     */
+    static void runSchedule(Context c, String id, boolean manual, String trigger) {
+        Intent i = new Intent(c, TaskRunnerService.class).setAction(ACTION_SCHEDULE).putExtra("id", id)
+                .putExtra("manual", manual).putExtra("trigger", trigger);
         try {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
         } catch (Throwable e) {
-            // background start refused (rare with exact alarms): tell the owner instead of failing silently
+            if (ScheduleJobService.runSoon(c, id, manual, trigger)) return;
             JSONObject s = Scheduler.get(c, id);
             String task = s == null ? id : s.optString("task");
             PriyaJobs.notifyOwner(c, "⏰ Scheduled task nahi chal paaya", "\"" + GeminiRest.clip(task, 120)
                     + "\" — Android ne background start roka (" + e.getClass().getSimpleName() + "). Maya app kholo ya Schedules > 'Abhi chalao'.", id.hashCode());
-            Scheduler.finished(c, id, "FAILED", "Android ne background start roka: " + e.getMessage(), manual);
+            Scheduler.finished(c, id, "FAILED", "", "Android ne background start roka: " + e.getClass().getSimpleName(), trigger, manual);
         }
     }
 
@@ -54,8 +61,10 @@ public class TaskRunnerService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
         } catch (Throwable e) {
-            // background start refused: try again at the next daily time
-            try { AiTools.armLearning(c.getApplicationContext()); } catch (Throwable ignored) { }
+            // v37-sched: background start refused -> run it from a job now (was: silently skipped until tomorrow)
+            if (!ScheduleJobService.runSoon(c, ScheduleJobService.LEARN_ID, manual, "job")) {
+                try { AiTools.armLearning(c.getApplicationContext()); } catch (Throwable ignored) { }
+            }
         }
     }
 
@@ -84,7 +93,7 @@ public class TaskRunnerService extends Service {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, 1 /* FOREGROUND_SERVICE_TYPE_DATA_SYNC */);
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else startForeground(NOTIF_ID, n);
     }
 
@@ -94,6 +103,13 @@ public class TaskRunnerService extends Service {
             foreground(ACTION_SCHEDULE.equals(action) ? "Scheduled task chal raha hai…"
                     : ACTION_LEARN.equals(action) ? "Maya naye AI tools seekh rahi hai…" : "Background kaam: " + (intent == null ? "" : intent.getStringExtra("what")));
         } catch (Throwable e) {
+            // v37-sched: never drop a scheduled run silently — hand it to JobScheduler
+            try {
+                if (ACTION_SCHEDULE.equals(action)) ScheduleJobService.runSoon(this, intent.getStringExtra("id"),
+                        intent.getBooleanExtra("manual", false), intent.getStringExtra("trigger"));
+                else if (ACTION_LEARN.equals(action)) ScheduleJobService.runSoon(this, ScheduleJobService.LEARN_ID,
+                        intent.getBooleanExtra("manual", false), "job");
+            } catch (Throwable ignored) { }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -106,10 +122,12 @@ public class TaskRunnerService extends Service {
         if (ACTION_SCHEDULE.equals(action)) {
             final String id = intent.getStringExtra("id");
             final boolean manual = intent.getBooleanExtra("manual", false);
+            final String trig = intent.getStringExtra("trigger");
             ACTIVE_RUNS.incrementAndGet();
             pool.execute(() -> {
                 try {
-                    runOne(id, manual);
+                    ScheduleRun.execute(this, id, manual, trig == null ? (manual ? "manual" : "alarm") : trig);
+                } catch (Throwable ignored) {
                 } finally {
                     ACTIVE_RUNS.decrementAndGet();
                     maybeStop();
@@ -120,12 +138,8 @@ public class TaskRunnerService extends Service {
             ACTIVE_RUNS.incrementAndGet();
             pool.execute(() -> {
                 try {
-                    String r;
-                    try { r = AiTools.learnNow(this); } catch (Throwable e) { r = "FAILED: " + e.getMessage(); }
-                    if (manual || r.startsWith("VERIFIED")) {
-                        PriyaJobs.notifyOwner(this, r.startsWith("VERIFIED") ? "📚 Maya ne aaj naye AI tools seekhe" : "📚 AI tools seekhna fail hua",
-                                GeminiRest.clip(r.replaceFirst("^VERIFIED: [^\\n]*\\n?", ""), 600), 0x41494c);
-                    }
+                    ScheduleRun.learn(this, manual, "alarm");
+                } catch (Throwable ignored) {
                 } finally {
                     try { AiTools.armLearning(this); } catch (Throwable ignored) { }
                     ACTIVE_RUNS.decrementAndGet();
@@ -138,27 +152,6 @@ public class TaskRunnerService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void runOne(String id, boolean manual) {
-        JSONObject s = Scheduler.get(this, id);
-        if (s == null) return;
-        String st = s.optString("status");
-        if (!manual && !"active".equals(st)) return;     // paused / cancelled / done: alarm never runs it
-        if (manual && "cancelled".equals(st)) return;     // cancelled: never runs again
-        String result;
-        String status;
-        try {
-            String agentId = s.optString("agent_id", "");
-            result = agentId.isEmpty() ? new HeadlessAgent(this, s).run() : AgentRunner.runScheduled(this, agentId, manual);
-            status = result.startsWith("FAILED") || result.startsWith("BLOCKED") ? "FAILED" : "DONE";
-        } catch (Throwable e) {
-            result = "FAILED: " + e.getClass().getSimpleName() + ": " + e.getMessage();
-            status = "FAILED";
-        }
-        Scheduler.finished(this, id, status, result, manual);
-        PriyaJobs.notifyOwner(this, (status.equals("DONE") ? "⏰✅ " : "⏰⚠️ ") + GeminiRest.clip(s.optString("task"), 60),
-                GeminiRest.clip(result, 700), id.hashCode());
-    }
-
     private void maybeStop() {
         if (ACTIVE_RUNS.get() > 0 || PriyaJobs.anyRunning()) return;
         if (wake != null && wake.isHeld()) wake.release();
@@ -166,6 +159,24 @@ public class TaskRunnerService extends Service {
         stopForeground(true);
         stopSelf();
     }
+
+    /**
+     * v37-sched: Android 15 calls this when the dataSync type used up its 6 h / 24 h budget. The service must stop
+     * within seconds or the app crashes; the run thread keeps going in-process and still logs + notifies its result.
+     * (No @Override: compiled against API 33.)
+     */
+    public void onTimeout(int startId, int fgsType) {
+        try {
+            PriyaJobs.notifyOwner(this, "⏰ Android ne background time limit lagayi",
+                    "Android 15 ki 6-ghante/din limit poori — chal raha kaam background mein khatam hoga, naye kaam kal se phir chalenge.", 0x5C0F);
+        } catch (Throwable ignored) { }
+        if (wake != null && wake.isHeld()) wake.release();
+        wake = null;
+        stopForeground(true);
+        stopSelf();
+    }
+
+    public void onTimeout(int startId) { onTimeout(startId, 0); }
 
     @Override public void onDestroy() {
         if (wake != null && wake.isHeld()) wake.release();
