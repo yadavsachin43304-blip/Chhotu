@@ -66,6 +66,7 @@ public class FloatingFace extends View {
         @Override public void run() {
             if (!attached) return;
             if (shown == gl && gl != null) ((AvatarGL) gl).setStyle(Prefs.theme(getContext()));
+            else if (shown == vid && vid != null) showVideoStyle(Prefs.theme(getContext()));   // v37-avatar
             else invalidate();
             h.postDelayed(this, 40);
         }
@@ -79,7 +80,59 @@ public class FloatingFace extends View {
         else if (!want && attached) hide();
     }
 
+    // v37-avatar: realistic video face (circle crop of the pre-rendered loops); fallback 3D head -> picture
+    private VideoAvatarView vid;
+
+    private boolean showVideo() {
+        int t = Prefs.theme(getContext());
+        if (!Prefs.videoAvatar(getContext()) || !VideoAvatarView.available(getContext(), t)) return false;
+        try {
+            if (vid == null) {
+                vid = new VideoAvatarView(getContext(), true);
+                vid.setOnFailed(this::videoFailed);
+                vid.setOnTouchListener((v, e) -> handleTouch(e));
+            }
+            showVideoStyle(t);
+            WindowManager.LayoutParams vlp = lp;
+            vlp.flags |= WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;   // TextureView needs it
+            wm.addView(vid, vlp);
+            vid.onResume();
+            shown = vid;
+            attached = true;
+            h.post(frame);
+            return true;
+        } catch (Throwable e) {
+            VideoAvatarView.failed = true;
+            vid = null;
+            return false;
+        }
+    }
+
+    private int vidTheme = -1;
+    private void showVideoStyle(int t) {
+        if (vid == null) return;
+        if (t != vidTheme) {
+            if (!VideoAvatarView.available(getContext(), t)) { videoFailed(); return; }
+            vidTheme = t;
+            float[] f = FACE[Math.max(0, Math.min(2, t))];
+            float w = t == 0 ? 800 : t == 1 ? 720 : 760, hh = t == 0 ? 870 : t == 1 ? 720 : 973;
+            vid.setStyle(t);
+            vid.setFaceCircle(f[0], f[1], f[2] - Ui.dp(getContext(), 1), w, hh, size);
+        }
+    }
+
+    /** Video playback broke (or no loops for this character): swap to the next face in place. */
+    private void videoFailed() {
+        boolean wasShown = attached && shown == vid;
+        if (wasShown) hide();
+        if (vid != null) { try { vid.onPause(); } catch (Throwable ignored) { } }
+        vid = null;
+        vidTheme = -1;
+        if (wasShown) update();
+    }
+
     private void show() {
+        if (showVideo()) return;   // v37-avatar
         boolean head = Maya3DHeadView.supported(getContext());
         if (Prefs.avatar3D(getContext()) && (head || LivePortraitView.supported(getContext()))) {
             try {

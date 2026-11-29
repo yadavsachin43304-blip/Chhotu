@@ -118,6 +118,9 @@ public final class Prefs {
     /** Live 3D avatar (GLES 2.0) instead of the flat pictures; default ON, pictures are the fallback. */
     public static boolean avatar3D(Context c) { return sp(c).getBoolean("avatar_3d", true); }
     public static void setAvatar3D(Context c, boolean v) { sp(c).edit().putBoolean("avatar_3d", v).apply(); }
+    // v37-avatar: realistic pre-rendered video face (used only when the chosen character has its video loops)
+    public static boolean videoAvatar(Context c) { return sp(c).getBoolean("video_avatar", true); }
+    public static void setVideoAvatar(Context c, boolean v) { sp(c).edit().putBoolean("video_avatar", v).apply(); }
 
     /** v33 "Roz AI tools seekho": daily research of new AI tools, default ON at 09:00 Asia/Kolkata. */
     public static boolean aiLearn(Context c) { return sp(c).getBoolean("ai_learn", true); }
