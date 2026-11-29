@@ -320,24 +320,31 @@ final class AiTools {
         return cal.getTimeInMillis();
     }
 
-    /** (Re)arms the daily learning alarm, or cancels it when the toggle is off. A day missed (phone off) runs ~3 min later. */
+    /**
+     * (Re)arms the daily learning alarm, or cancels it when the toggle is off. A day missed (phone off) runs ~3 min later.
+     * v37-sched: same path as schedules (Scheduler.armAt: exact when allowed) + a JobScheduler backup a few minutes
+     * after it, which only runs when the alarm was lost (ScheduleJobService checks aiLearnLast).
+     */
     static void armLearning(Context c) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         PendingIntent p = learnPi(c);
         if (!Prefs.aiLearn(c)) {
             am.cancel(p);
+            ScheduleJobService.cancelBackup(c, ScheduleJobService.LEARN_ID);
             return;
         }
         long now = System.currentTimeMillis();
         long at = nextLearnTime(now, Prefs.aiLearnHour(c), Prefs.aiLearnMinute(c));
         long last = Prefs.aiLearnLast(c);
         if (last > 0 && now - last > 30L * 3600 * 1000 && now - Prefs.aiLearnTry(c) > 6L * 3600 * 1000) at = Math.min(at, now + 3 * 60 * 1000L);
-        try {
-            if (Scheduler.exactAllowed(c)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
-            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
-        } catch (SecurityException se) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
-        }
+        Scheduler.armAt(c, p, at);                                       // v37-sched
+        ScheduleJobService.armBackup(c, ScheduleJobService.LEARN_ID, at); // v37-sched
+    }
+
+    /** v37-sched: next armed learning time for the Schedules screen (same rule as armLearning, -1 when off). */
+    static long nextLearning(Context c) {
+        if (!Prefs.aiLearn(c)) return -1;
+        return nextLearnTime(System.currentTimeMillis(), Prefs.aiLearnHour(c), Prefs.aiLearnMinute(c));
     }
 }

@@ -90,12 +90,15 @@ final class BrainTools {
                         .put("body", str("Full email body")), "to", "subject", "body"));
         a.put(fn("notify_owner", "Post a phone notification to Sachin (result, reminder, report).",
                 new JSONObject().put("title", str("Short title")).put("text", str("Message")), "title", "text"));
-        a.put(fn("schedule_task", "Schedule ANY task for later or repeating (e.g. 'kal subah 9 baje', 'roz 8 baje', 'har Monday'). Maya runs it headlessly at that time with ONLY the allowed tool scopes, then notifies the result. Before calling, confirm with Sachin: the exact task, time, repeat, and which scopes are allowed.",
+        // v37-sched: weekdays + hourly (were silently stored as "once"), all times IST
+        a.put(fn("schedule_task", "Schedule ANY task for later or repeating (e.g. 'kal subah 9 baje', 'roz 8 baje', 'har Monday', 'Mon-Fri 10 baje', 'har 3 ghante'). Maya runs it headlessly at that time with ONLY the allowed tool scopes, then notifies the result; missed runs (phone off) are caught up once or reported. Before calling, confirm with Sachin: the exact task, time, repeat, and which scopes are allowed. All times are India time (IST, Asia/Kolkata).",
                 new JSONObject().put("task", str("Exact task text in Sachin's words (what to do, for whom, what output)"))
-                        .put("repeat", enumStr("Repeat", "once", "daily", "weekly"))
-                        .put("time", str("24h time HH:MM in phone local time, e.g. 09:00"))
-                        .put("date", str("For once: YYYY-MM-DD (resolve 'kal' etc. from today's date). Empty = next occurrence of the time."))
-                        .put("weekday", str("For weekly: monday..sunday"))
+                        .put("repeat", enumStr("Repeat: once | daily (roz) | weekly (har <din>) | weekdays (Mon-Fri, Sat/Sun chhod ke) | hourly (har N ghante, set every_hours)",
+                                "once", "daily", "weekly", "weekdays", "hourly"))
+                        .put("time", str("24h time HH:MM in IST (India time, Asia/Kolkata), e.g. 09:00 or 21:30. For hourly: the first run's time; later runs every every_hours hours from it."))
+                        .put("date", str("For once: YYYY-MM-DD in IST (resolve 'kal' etc. from today's IST date). Empty = next occurrence of the time."))
+                        .put("weekday", str("For weekly: monday..sunday (Hindi bhi chalega: somvar, mangalvar, budhvar, guruvar, shukravar, shanivar, ravivar)"))
+                        .put("every_hours", integer("For hourly: every how many hours (1-24, default 4)"))
                         .put("scopes", new JSONObject().put("type", "ARRAY").put("items",
                                 new JSONObject().put("type", "STRING").put("enum", new JSONArray().put("phone").put("content").put("messages").put("coding")))
                                 .put("description", "Allowed tool groups: phone (open apps, tap, type, read screen), content (images, voiceover, faceless video), messages (WhatsApp/email ONLY to the recipients), coding (Termux). Research, writing, notes and notifications are always allowed."))

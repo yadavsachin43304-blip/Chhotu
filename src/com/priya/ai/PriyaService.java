@@ -436,6 +436,7 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
             goodFull = c.isFull();
             Prefs.setLastGood(this, goodModel, goodFull);
         }
+        try { ScheduleHealth.deliverUnseenLater(this); } catch (Throwable ignored) { } // v37-sched
     }
 
     @Override public void onAudio(byte[] pcm24k) {

@@ -17,7 +17,12 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- run code in Termux (Coding Agent); user grants it in Menu > Permissions -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- v37-sched: exact alarms. Android 13+ grants USE_EXACT_ALARM at install (no settings toggle that defaults OFF
+         on Android 14+); SCHEDULE_EXACT_ALARM stays for Android 12/12L. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- v37-sched: lock-screen "unlock karo" alert for scheduled phone tasks (UnlockActivity) -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -85,8 +90,30 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <!-- v37-sched: re-arm after clock / zone change and HTC/OEM quick boot -->
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <!-- v37-sched: JobScheduler backup for every armed schedule alarm + run-soon fallback -->
+        <service
+            android:name=".ScheduleJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- v37-sched: shown over the lock screen when a scheduled phone task needs the screen unlocked -->
+        <activity
+            android:name=".UnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <receiver
             android:name=".TermuxResultReceiver"

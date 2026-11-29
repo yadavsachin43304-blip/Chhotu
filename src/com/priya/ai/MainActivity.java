@@ -60,6 +60,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         super.onCreate(b);
         installCrashGuard(this);
         try { AiTools.armLearning(this); } catch (Throwable ignored) { }
+        try { ScheduleHealth.onAppOpen(this); } catch (Throwable ignored) { } // v37-sched
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
         view = new ThemeView(this);
