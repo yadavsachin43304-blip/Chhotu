@@ -35,6 +35,8 @@ public class ThemeView extends View {
         void onMic();
         void onGear();
         void onProfile();
+        /** v37-duplex: tap on Maya's face/avatar (stop her speaking). */
+        default void onAvatarTap() { }
     }
 
     public static final int[] BG_TOP = {0xFF061224, 0xFF1F222C, 0xFF232840};
@@ -231,6 +233,7 @@ public class ThemeView extends View {
                 drawMic2(c, on);
                 break;
         }
+        if (on && CallControl.muted) drawMuted(c); // v37-duplex
         drawTop(c);
         drawTexts(c, st);
 
@@ -438,6 +441,34 @@ public class ThemeView extends View {
         drawMicIcon(c, micX, micY, micR * 0.9f, violet, dp(2.4f));
     }
 
+    // v37-duplex: call-style mute look — red disc, white mic with a slash, "MUTE" label
+    private void drawMuted(Canvas c) {
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFE53935);
+        c.drawCircle(micX, micY, micR * 0.9f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(2f));
+        p.setColor(0xCCFFFFFF);
+        c.drawCircle(micX, micY, micR * 0.9f, p);
+        drawMicIcon(c, micX, micY, micR * 0.95f, 0xFFFFFFFF, dp(2.8f));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(dp(3.2f));
+        p.setColor(0xFFFFFFFF);
+        float k = micR * 0.48f;
+        c.drawLine(micX - k, micY - k, micX + k, micY + k, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(dp(13));
+        p.setFakeBoldText(true);
+        p.setColor(0xFFFF6B6B);
+        c.drawText("MIC MUTE — tap to unmute", micX, micY - micR * 1.05f - dp(6), p);
+        p.setFakeBoldText(false);
+        p.setTextAlign(Paint.Align.LEFT);
+    }
+
     private void drawMicIcon(Canvas c, float cx, float cy, float s, int color, float stroke) {
         p.setShader(null);
         p.setStyle(Paint.Style.STROKE);
@@ -572,6 +603,11 @@ public class ThemeView extends View {
             }
             if (dist(x, y, micX, micY) <= micR * 1.45f) {
                 listener.onMic();
+                performClick();
+                return true;
+            }
+            if (avatarBox.contains(x, y)) { // v37-duplex: tap on Maya = stop speaking
+                listener.onAvatarTap();
                 performClick();
                 return true;
             }

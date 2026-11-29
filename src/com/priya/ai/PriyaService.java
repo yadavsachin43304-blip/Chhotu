@@ -31,6 +31,8 @@ import java.util.concurrent.Executors;
 public class PriyaService extends Service implements GeminiLiveClient.Callback, AudioEngine.MicSink {
 
     public static final String ACTION_STOP = "com.priya.ai.STOP";
+    /** v37-duplex: notification action / overlay: toggle the privacy mic mute. */
+    public static final String ACTION_MUTE = "com.priya.ai.MUTE";
     private static final String CHANNEL = "priya_listening";
     private static final int NOTIF_ID = 1;
 
@@ -88,6 +90,11 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
             stopEverything(false, "Maya band hai. Mic dabao aur baat karo.");
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_MUTE.equals(intent.getAction())) { // v37-duplex
+            if (running) CallControl.toggleMute(this);
+            else stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent == null) { // restarted by the OS in the background: cannot reopen the mic from here
             stopSelf();
             return START_NOT_STICKY;
@@ -112,17 +119,7 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
                     NotificationManager.IMPORTANCE_LOW));
             PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            PendingIntent stop = PendingIntent.getService(this, 1,
-                    new Intent(this, PriyaService.class).setAction(ACTION_STOP),
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification n = new Notification.Builder(this, CHANNEL)
-                    .setContentTitle("Maya AI sun rahi hai")
-                    .setContentText("Kholne ke liye tap karo")
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentIntent(open)
-                    .setOngoing(true)
-                    .addAction(android.R.drawable.ic_media_pause, "Stop", stop)
-                    .build();
+            Notification n = buildNotification(open);
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, 0x80); // FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -135,6 +132,38 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
             stopSelf();
             return false;
         }
+    }
+
+    /** v37-duplex: notification with Stop + Mute/Unmute actions; text shows the mute state. */
+    private Notification buildNotification(PendingIntent open) {
+        if (open == null) {
+            open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        }
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, PriyaService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent mute = PendingIntent.getService(this, 2,
+                new Intent(this, PriyaService.class).setAction(ACTION_MUTE),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        boolean m = CallControl.isMuted(this);
+        return new Notification.Builder(this, CHANNEL)
+                .setContentTitle(m ? "Maya: mic MUTE hai" : "Maya AI sun rahi hai")
+                .setContentText(m ? "Maya aapko nahi sun rahi. Unmute dabao." : "Kholne ke liye tap karo")
+                .setSmallIcon(m ? android.R.drawable.ic_lock_silent_mode : android.R.drawable.ic_btn_speak_now)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(m ? android.R.drawable.ic_btn_speak_now : android.R.drawable.ic_lock_silent_mode,
+                        m ? "Unmute" : "Mute", mute)
+                .addAction(android.R.drawable.ic_media_pause, "Stop", stop)
+                .build();
+    }
+
+    private void refreshNotification() {
+        if (!running) return;
+        try {
+            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(NOTIF_ID, buildNotification(null));
+        } catch (Throwable ignored) { }
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -156,7 +185,7 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
         wake.acquire();
 
         String echo = audio.start(this, Prefs.strictEcho(this), Prefs.sensitivity(this), Prefs.forceSpeaker(this),
-                Prefs.naturalVoice(this));
+                Prefs.naturalVoice(this), CallControl.duplex(this)); // v37-duplex
         if (echo == null) {
             stopEverything(true, "Microphone nahi khul paya. Permissions mein Microphone allow karo.");
             return;
@@ -164,6 +193,10 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
         PriyaBus.echoInfo = echo;
         audio.setVoiceLock(Prefs.voiceLock(this), SpeakerVerifier.load(this), Prefs.voiceF0(this), Prefs.voiceStrictness(this));
         audio.setBargeLevel(Prefs.bargeLevel(this));
+        // v37-duplex: privacy mute survives restarts; only a tap unmutes it
+        audio.setMuted(CallControl.isMuted(this));
+        CallControl.engine = audio;
+        CallControl.onChange = () -> main.post(this::refreshNotification);
         main.post(ticker);
         PriyaJobs.live = note -> {
             GeminiLiveClient lc = client;
@@ -180,6 +213,8 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
         }
         running = false;
         PriyaJobs.live = null;
+        CallControl.engine = null;   // v37-duplex
+        CallControl.onChange = null;
         main.removeCallbacksAndMessages(null);
         if (face != null) face.hide();
         if (client != null) {
@@ -219,7 +254,8 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
                 case PriyaBus.SPEAKING: PriyaBus.status = "Maya bol rahi hai…"; break;
                 case PriyaBus.THINKING: PriyaBus.status = "Maya soch rahi hai…"; break;
                 case PriyaBus.LISTENING:
-                    PriyaBus.status = PriyaBus.userTalking ? "Aap bol rahe ho…" : "Maya sun rahi hai…";
+                    PriyaBus.status = CallControl.muted ? "Mic mute hai — Maya aapko nahi sun rahi" // v37-duplex
+                            : PriyaBus.userTalking ? "Aap bol rahe ho…" : "Maya sun rahi hai…";
                     break;
                 default: break; // CONNECTING keeps the detailed text set in connect()/onClosed()
             }
@@ -415,6 +451,12 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
         if (c != null) c.sendAudio(pcm16k, len);
     }
 
+    /** v37-duplex: stream paused without an owner utterance (mute / end of her speech): NO order-window change. */
+    @Override public void onStreamPause() {
+        GeminiLiveClient c = client;
+        if (c != null && c.isReady()) c.sendAudioStreamEnd();
+    }
+
     @Override public void onSpeechEnd() {
         GeminiLiveClient c = client;
         if (c != null && c.isReady()) {
@@ -450,9 +492,19 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
             if (priyaBuf.length() > 0) flushPriya();
             if (userBuf.length() == 0) PriyaBus.priyaText = "";
             userBuf.append(t);
-            lastUserInputMs = System.currentTimeMillis();
-            PriyaJobs.ownerHeardMs = lastUserInputMs;
-            SelfUpdate.onOwnerSpeech(userBuf.toString());
+            // v37-duplex: "ruko / Maya ruko / stop / bas / chup" while she talks = cut her off now, without waiting for
+            // the server (only with real voice energy on the mic, so her own echo transcribed can't stop her)
+            if (!stopWordFired && audio.isSpeaking() && audio.userEnergyRecent(1500)
+                    && CallControl.isStopWord(userBuf.toString())
+                    && !(Prefs.voiceLock(this) && System.currentTimeMillis() - lastStrangerMs < 10000)) {
+                stopWordFired = true;
+                audio.userStop();
+            }
+            if (!audio.echoOnlyRecently()) { // v37-duplex: her own echo is never an owner order / approval
+                lastUserInputMs = System.currentTimeMillis();
+                PriyaJobs.ownerHeardMs = lastUserInputMs;
+                SelfUpdate.onOwnerSpeech(userBuf.toString());
+            }
             PriyaBus.userText = lastChars(userBuf, 160);
         }
     }
@@ -476,6 +528,7 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
     }
 
     @Override public void onInterrupted() {
+        audio.noteServerInterrupt(); // v37-duplex: echo-leak watchdog
         audio.interruptPlayback();
         audio.setGenerating(false);
         thinking = false;
@@ -615,7 +668,10 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
 
     // ------------------------------------------------------------------ memory buffers
 
+    private volatile boolean stopWordFired = false; // v37-duplex: one stop per user turn
+
     private void flushUser() {
+        stopWordFired = false;
         if (userBuf.length() > 0) {
             try { quickStop(userBuf.toString()); } catch (Throwable ignored) { }
             memory.addConversation("U", userBuf.toString().trim());

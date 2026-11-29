@@ -60,6 +60,82 @@ public class FloatingFace extends View {
         lp.y = Ui.dp(c, 140);
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(Ui.dp(c, 2.5f));
+        // v37-duplex: small mute badge (own overlay window, follows the face)
+        bsize = Ui.dp(c, 28);
+        blp = new WindowManager.LayoutParams(bsize, bsize,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        blp.gravity = Gravity.TOP | Gravity.START;
+        badge = new MuteBadge(c.getApplicationContext());
+    }
+
+    // ------------------------------------------------------------------ v37-duplex mute badge
+    private final int bsize;
+    private final WindowManager.LayoutParams blp;
+    private final MuteBadge badge;
+    private boolean badgeAttached = false;
+
+    private void placeBadge() {
+        blp.x = lp.x + size - bsize + Ui.dp(getContext(), 2);
+        blp.y = lp.y + size - bsize + Ui.dp(getContext(), 2);
+    }
+
+    private void showBadge() {
+        if (badgeAttached) return;
+        try { placeBadge(); wm.addView(badge, blp); badgeAttached = true; } catch (Throwable ignored) { badgeAttached = false; }
+    }
+
+    private void hideBadge() {
+        if (!badgeAttached) return;
+        badgeAttached = false;
+        try { wm.removeView(badge); } catch (Throwable ignored) { }
+    }
+
+    private void moveBadge() {
+        if (!badgeAttached) return;
+        placeBadge();
+        try { wm.updateViewLayout(badge, blp); } catch (Throwable ignored) { }
+    }
+
+    /** Red mic-off when muted, dark mic when live. Tap = toggle the privacy mute. */
+    private static final class MuteBadge extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rf = new android.graphics.RectF();
+        private boolean drawnMuted = false;
+
+        MuteBadge(Context c) {
+            super(c);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setColor(0xFFFFFFFF);
+        }
+
+        void refresh() { if (drawnMuted != CallControl.muted) invalidate(); }
+
+        @Override protected void onDraw(Canvas c) {
+            boolean m = CallControl.muted;
+            drawnMuted = m;
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f - 1f;
+            fill.setColor(m ? 0xFFE53935 : 0xCC1B2238);
+            c.drawCircle(cx, cy, r, fill);
+            line.setStrokeWidth(r * 0.14f);
+            float s = r * 1.5f;
+            rf.set(cx - s * 0.17f, cy - s * 0.42f, cx + s * 0.17f, cy + s * 0.06f);
+            c.drawRoundRect(rf, s * 0.17f, s * 0.17f, line);
+            rf.set(cx - s * 0.30f, cy - s * 0.24f, cx + s * 0.30f, cy + s * 0.22f);
+            c.drawArc(rf, 0f, 180f, false, line);
+            c.drawLine(cx, cy + s * 0.22f, cx, cy + s * 0.36f, line);
+            if (m) c.drawLine(cx - r * 0.55f, cy - r * 0.55f, cx + r * 0.55f, cy + r * 0.55f, line);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                CallControl.toggleMute(getContext());
+                invalidate();
+            }
+            return true;
+        }
     }
 
     private final Runnable frame = new Runnable() {
@@ -67,6 +143,7 @@ public class FloatingFace extends View {
             if (!attached) return;
             if (shown == gl && gl != null) ((AvatarGL) gl).setStyle(Prefs.theme(getContext()));
             else invalidate();
+            badge.refresh(); // v37-duplex
             h.postDelayed(this, 40);
         }
     };
@@ -92,6 +169,7 @@ public class FloatingFace extends View {
                 wm.addView(gl, lp);
                 shown = gl;
                 attached = true;
+                showBadge(); // v37-duplex
                 h.post(frame);
                 return;
             } catch (Throwable t) {
@@ -105,6 +183,7 @@ public class FloatingFace extends View {
             wm.addView(this, lp);
             shown = this;
             attached = true;
+            showBadge(); // v37-duplex
             h.post(frame);
         } catch (Throwable ignored) { attached = false; shown = null; }
     }
@@ -121,6 +200,7 @@ public class FloatingFace extends View {
         if (!attached) return;
         attached = false;
         h.removeCallbacks(frame);
+        hideBadge(); // v37-duplex
         View v = shown == null ? this : shown;
         shown = null;
         try { wm.removeView(v); } catch (Throwable ignored) { }
@@ -196,8 +276,10 @@ public class FloatingFace extends View {
                 if (Math.abs(dx) + Math.abs(dy) > Ui.dp(getContext(), 6)) moved = true;
                 lp.x = startX + dx; lp.y = startY + dy;
                 try { wm.updateViewLayout(target, lp); } catch (Throwable ignored) { }
+                moveBadge(); // v37-duplex
                 return true;
             case MotionEvent.ACTION_UP:
+                if (!moved && CallControl.stopSpeaking()) return true; // v37-duplex: tap while she talks = chup
                 if (!moved) {
                     try {
                         getContext().startActivity(new Intent(getContext(), MainActivity.class)

@@ -592,6 +592,11 @@ public class PanelActivity extends Activity {
 
     private void renderSettings() {
         LinearLayout c1 = Ui.card(this);
+        // v37-duplex: call-style full duplex (default ON); OFF = old mode with the two switches below
+        c1.addView(Ui.switchRow(this, "Call jaisi baat (full duplex)",
+                "ON (naya): phone call jaisa — echo-cancel wala call audio, Maya ke bolte waqt bhi mic khula, aap bolte hi wo ruk jaati hai. "
+                        + "Agar Maya apni hi awaaz sun kar baar-baar ruk jaye ya awaaz kharab lage to OFF karo (purana mode: Echo guard + Natural HD). Maya OFF/ON karne par lagu.",
+                CallControl.duplex(this), (b, on) -> CallControl.setDuplex(this, on)));
         c1.addView(Ui.switchRow(this, "Background mein hamesha sunna",
                 "ON: app band/minimise karne par bhi Maya sunti rahegi (notification dikhega). OFF: sirf app khula ho tab.",
                 Prefs.alwaysOn(this), (b, on) -> Prefs.setAlwaysOn(this, on)));
