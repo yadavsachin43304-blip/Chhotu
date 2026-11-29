@@ -96,6 +96,7 @@ public class AudioQA {
     static final List<double[]> speakingLog = Collections.synchronizedList(new ArrayList<>()); // {t, 0/1}
     static final List<Double> speechStarts = Collections.synchronizedList(new ArrayList<>());
 
+    static final boolean DUPLEX = Boolean.getBoolean("duplex");
     static int notSpeakingAfterChunk = 0;
     static String run(Sc sc) throws Exception {
         notSpeakingAfterChunk = 0;
@@ -108,7 +109,7 @@ public class AudioQA {
             public void onSpeechChunk(byte[] p, int l) { }
             public void onSpeechEnd() { }
         };
-        String info = eng.start(sink, true, 5, true, true);
+        String info = DUPLEX ? eng.start(sink, true, 5, true, true, true) : eng.start(sink, true, 5, true, true); // v37: -Dduplex=true = call mode
         if (sc.lockF0 > 0) eng.setVoiceLock(sc.lockF0);
         World.echoGain = sc.echoGain; World.echoDelayMs = sc.echoDelay;
         Thread play = null;

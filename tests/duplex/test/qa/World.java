@@ -13,7 +13,7 @@ public class World {
     // speaker timeline (what leaves the speaker, at the playback head)
     public static short[] out = new short[24000 * 90];
     public static volatile int outN = 0;
-    public static volatile double mixT0Ms = -1;
+    public static volatile double mixT0Ms = Double.NaN; // NaN = mixer not started (a start time can be < 0)
     // everything written into the track, in order
     public static short[] wr = new short[24000 * 90];
     public static int wrN = 0;
@@ -29,7 +29,7 @@ public class World {
     public static double nowMs() { return (System.nanoTime() - android.os.SystemClock.T0) / 1e6; }
 
     public static void reset() {
-        track = null; trackWriteThread = null; outN = 0; mixT0Ms = -1; wrN = 0; flushes = 0; flushedFrames = 0;
+        track = null; trackWriteThread = null; outN = 0; mixT0Ms = Double.NaN; wrN = 0; flushes = 0; flushedFrames = 0;
         vol.clear(); userVoice.clear(); echoGain = 0;
         Arrays.fill(out, (short) 0);
     }
@@ -45,7 +45,7 @@ public class World {
 
     public static short mic(double t) {
         double v = 0;
-        if (echoGain > 0 && mixT0Ms >= 0) {
+        if (echoGain > 0 && !Double.isNaN(mixT0Ms)) {
             int i = idxAt(t - echoDelayMs);
             if (i >= 0 && i < outN) v += out[i] * echoGain;
         }

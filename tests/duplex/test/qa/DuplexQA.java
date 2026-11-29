@@ -25,7 +25,7 @@ public class DuplexQA {
         boolean duplex = true, lock = false, server = true, legacy = false;
         float lockF0 = 125f;
         double echo = 0.15, echoDelay = 40, vadThr = 900, serverLatency = 150;
-        int replyMs = 6000; int bargeLevel = 2;
+        int replyMs = 6000; int bargeLevel = 2; double replyAt = 0;
         double userAt = -1, userDur = 1500, userPeak = 9000, userF0 = 125;
         double muteAt = -1, unmuteAt = -1, user2At = -1, user2Dur = 1200;
         double tapAt = -1;
@@ -89,7 +89,7 @@ public class DuplexQA {
 
         // Gemini reply: chunks 40-200 ms, server 1.5x real time
         AudioQA.Sc sc = new AudioQA.Sc(c.name);
-        AudioQA.Reply rp = sc.reply(0, c.replyMs, 1.5, 15, 77, 0, 0, 0, false);
+        AudioQA.Reply rp = sc.reply(c.replyAt, c.replyMs, 1.5, 15, 77, 0, 0, 0, false);
         List<AudioQA.Ev> ev = new ArrayList<>(sc.ev);
         if (c.userAt >= 0) ev.add(mk(c.userAt, "user"));
         if (c.user2At >= 0) ev.add(mk(c.user2At, "user2"));
@@ -115,7 +115,7 @@ public class DuplexQA {
             }
         }
         if (!replyCut) eng.setGenerating(false);
-        double endAt = Math.max(c.replyMs / 1.5 + 2500, Math.max(c.userAt + c.userDur, c.user2At + c.user2Dur) + 1500);
+        double endAt = Math.max(c.replyAt + c.replyMs / 1.5 + 2500, Math.max(c.userAt + c.userDur, c.user2At + c.user2Dur) + 1500);
         double w = T0 + endAt - World.nowMs();
         if (w > 0) Thread.sleep((long) w);
         long waitEnd = System.currentTimeMillis() + 8000;
@@ -148,7 +148,7 @@ public class DuplexQA {
                 serverCutAt > 0 ? String.format(Locale.ROOT, " (at %.0f ms)", serverCutAt - T0) : "", eng.echoFallback()));
         double playedMs = (lastLoud - World.idxAt(T0)) / 24.0;
         o.append(String.format(Locale.ROOT, "  she played until %.0f ms (reply is %d ms)%n", stopT - T0, c.replyMs));
-        if (userT > 0 && (c.muteAt < 0 || c.muteAt > c.userAt)) {
+        if (userT > 0 && c.userAt >= c.replyAt && (c.muteAt < 0 || c.muteAt > c.userAt)) {
             double lat = stopT - userT;
             boolean stopped = stopT < T0 + c.replyMs / 1.0 + 200 && lat < c.userDur + 600 && lat > -50;
             o.append(String.format(Locale.ROOT, "  RESULT owner->silence: %s%n", stopped ? String.format(Locale.ROOT, "%.0f ms after he started", lat) : "NOT interrupted"));
@@ -163,6 +163,8 @@ public class DuplexQA {
                 if (user2T > 0 && k[0] >= user2T && firstAfterUser2 < 0) firstAfterUser2 = k[0];
             }
         }
+        if (Boolean.getBoolean("evlog")) synchronized (events) { for (double[] e : events) o.append(String.format(Locale.ROOT, "  ev %s at %.0f ms%n", e[1] == 1 ? "speechStart" : e[1] == 2 ? "speechEnd" : "streamPause", e[0] - T0)); }
+        if (Boolean.getBoolean("evlog")) synchronized (chunks) { StringBuilder cs = new StringBuilder("  chunks@"); for (double[] k : chunks) cs.append(Math.round(k[0] - T0)).append('/').append(Math.round(k[2])).append(' '); o.append(cs).append('\n'); }
         int pauses = 0, starts = 0, ends = 0;
         synchronized (events) { for (double[] e : events) { if (e[1] == 3) pauses++; else if (e[1] == 1) starts++; else ends++; } }
         o.append(String.format(Locale.ROOT, "  mic chunks streamed %d (%.1f s of audio) | speechStart %d, speechEnd(owner order) %d, streamPause %d%n",
@@ -187,6 +189,8 @@ public class DuplexQA {
         // ---- interrupt by the owner's voice
         c = new Cfg("ownerServer"); c.note = "duplex, lock OFF, AEC residual 0.15, owner normal voice at 2.0 s; server VAD + local";
         c.userAt = 2000; m.put(c.name, c);
+        c = new Cfg("ownerServerPath"); c.note = "same as ownerServer but local barge-in at Dheere (0.7 s) so the SERVER VAD path (3x40 ms over thr + 150 ms) is what stops her";
+        c.userAt = 2000; c.bargeLevel = 0; m.put(c.name, c);
         c = new Cfg("ownerLocalOnly"); c.note = "same, server VAD disabled -> local barge-in alone";
         c.userAt = 2000; c.server = false; m.put(c.name, c);
         c = new Cfg("ownerQuiet"); c.note = "duplex, lock OFF, server off, owner quieter (peak 5000)";
@@ -212,13 +216,17 @@ public class DuplexQA {
         }
         c = new Cfg("echoLeakFallback"); c.note = "AEC broken (echo 1.0), server VAD ON, 3 replies: watchdog must switch to local-only";
         c.echo = 1.0; m.put(c.name, c);
+        c = new Cfg("echoLeakFallbackVad"); c.note = "AEC residual 0.1 (low, so it IS streamed) but a hair-trigger server VAD (thr 250) hears it: watchdog must switch to local-only";
+        c.echo = 0.1; c.vadThr = 250; m.put(c.name, c);
+        c = new Cfg("ownerEcho0.3"); c.note = "AEC residual 0.3 (too loud to stream), server VAD ON, owner normal voice at 2.0 s -> local barge-in";
+        c.userAt = 2000; c.echo = 0.3; m.put(c.name, c);
         c = new Cfg("echoLock1.0"); c.note = "Voice Lock ON, echo 1.0, nobody talks";
         c.echo = 1.0; c.lock = true; m.put(c.name, c);
         // ---- mute / unmute / tap
         c = new Cfg("mute"); c.note = "mute at 1.0 s; owner shouts (peak 20000) at 2.0 s for 1.5 s while muted";
         c.muteAt = 1000; c.userAt = 2000; c.userPeak = 20000; m.put(c.name, c);
-        c = new Cfg("muteMidUtterance"); c.note = "owner talking (she silent: reply starts later) and mute 400 ms into it";
-        c.userAt = 0; c.userDur = 1500; c.muteAt = 400; c.replyMs = 600; m.put(c.name, c);
+        c = new Cfg("muteMidUtterance"); c.note = "owner talking (she silent, her reply only at 2.5 s) and mute 400 ms into his utterance: must close with streamPause, never speechEnd";
+        c.userAt = 0; c.userDur = 1500; c.muteAt = 400; c.replyMs = 600; c.replyAt = 2500; m.put(c.name, c);
         c = new Cfg("unmute"); c.note = "mute 0.5 s, unmute 6.0 s (after her reply), he speaks at 6.3 s";
         c.muteAt = 500; c.unmuteAt = 6000; c.user2At = 6300; c.replyMs = 3000; m.put(c.name, c);
         c = new Cfg("tap"); c.note = "tap on avatar at 2.0 s";
@@ -226,12 +234,42 @@ public class DuplexQA {
         return m;
     }
 
+    /** Owner onset swept across her syllables (echo level at his first words differs): "sweepLocal" / "sweepServer". */
+    static Map<String, Cfg> sweep(boolean server, double peak) {
+        Map<String, Cfg> m = new LinkedHashMap<>();
+        double st = Double.parseDouble(System.getProperty("sweepStep", "150")), a0 = Double.parseDouble(System.getProperty("sweepFrom", "1500"));
+        for (double at = a0; at <= 3300; at += st) {
+            Cfg c = new Cfg((server ? "sweepServer" : "sweepLocal") + (int) at + (peak != 9000 ? "p" + (int) peak : ""));
+            c.note = "owner peak " + (int) peak + " at " + (int) at + " ms, server VAD " + (server ? "ON" : "off");
+            c.userAt = at; c.server = server; c.userPeak = peak; m.put(c.name, c);
+        }
+        return m;
+    }
+
     public static void main(String[] a) throws Exception {
         String which = a.length > 0 ? a[0] : "all";
         Map<String, Cfg> m = scenarios();
+        if (which.startsWith("sweep")) {
+            m = sweep(which.startsWith("sweepServer"), which.endsWith("Quiet") ? 5000 : 9000);
+            which = "all";
+            List<Double> lat = new ArrayList<>();
+            for (Cfg c : m.values()) {
+                String r = run(c);
+                java.util.regex.Matcher mm = java.util.regex.Pattern.compile("owner->silence: (\\d+) ms").matcher(r);
+                double v = mm.find() ? Double.parseDouble(mm.group(1)) : -1;
+                lat.add(v);
+                System.out.println("  " + c.name + ": " + (v < 0 ? "NOT interrupted" : (int) v + " ms"));
+            }
+            List<Double> ok = new ArrayList<>(); int miss = 0;
+            for (double v : lat) if (v < 0) miss++; else ok.add(v);
+            Collections.sort(ok);
+            if (!ok.isEmpty()) System.out.printf(Locale.ROOT, "  SWEEP owner->silence: min %.0f | median %.0f | max %.0f ms | missed %d of %d%n",
+                    ok.get(0), ok.get(ok.size() / 2), ok.get(ok.size() - 1), miss, lat.size());
+            System.exit(0);
+        }
         for (Map.Entry<String, Cfg> e : m.entrySet()) {
             if (!which.equals("all") && !Arrays.asList(which.split(",")).contains(e.getKey())) continue;
-            if (e.getKey().equals("echoLeakFallback")) { System.out.print(runFallback(e.getValue())); continue; }
+            if (e.getKey().startsWith("echoLeakFallback")) { System.out.print(runFallback(e.getValue())); continue; }
             System.out.print(run(e.getValue()));
             System.out.flush();
         }
