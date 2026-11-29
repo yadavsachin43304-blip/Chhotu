@@ -214,4 +214,50 @@ final class VideoFiles {
         }
         return null;
     }
+    // ================================================================== owner answers (pure)
+
+    /** "haan", "ha", "yes", "ok", "theek", "kar do", "chalao" → TRUE; "nahi", "na", "no", "mat", "ruko", "cancel" → FALSE; else null. */
+    static Boolean yesNo(String answer) {
+        if (answer == null) return null;
+        String a = " " + answer.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\u0900-\u097f]+", " ") + " ";
+        if (a.trim().isEmpty()) return null;
+        if (a.matches(".* (nahi|nahin|nhi|no|nope|mat|ruko|rukho|cancel|stop|नहीं|मत|रुको) .*")) return Boolean.FALSE;
+        if (a.matches(".* (haan|han|ha|haa|hanji|haanji|yes|yeah|yep|ok|okay|theek|thik|sahi|kar do|karo|chalao|chala do|bilkul|done|ho gaya|on|हाँ|हां|ठीक|करो) .*"))
+            return Boolean.TRUE;
+        if (a.matches(".* (na|ना) .*")) return Boolean.FALSE;
+        return null;
+    }
+
+    /**
+     * Owner's answer to "ye audio use karun?" with a numbered list of names: yes → current; a number 1..n → that
+     * one (0-based); a name / words → best name match; "no" without a pick → −2 (ask again / stop); unclear → −1.
+     */
+    static int answerChoice(String answer, List<String> names, int current) {
+        if (answer == null) return -1;
+        String a = answer.trim().toLowerCase(Locale.ROOT);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?<![0-9])([0-9]{1,2})(?![0-9])").matcher(a);
+        if (m.find()) {
+            int k = Integer.parseInt(m.group(1));
+            if (names != null && k >= 1 && k <= names.size()) return k - 1;
+        }
+        String[] ord = {"pehli", "pehla", "doosri", "dusri", "doosra", "dusra", "teesri", "tisri", "teesra", "chauthi", "chautha"};
+        int[] val = {1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4};
+        for (int i = 0; i < ord.length; i++) {
+            if (a.matches(".*\\b" + ord[i] + "\\b.*") && names != null && val[i] <= names.size()) return val[i] - 1;
+        }
+        Boolean yn = yesNo(a);
+        String rest = a.replaceAll("(?i)\\b(haan|han|ha|yes|ok|okay|nahi|na|no|wali|wala|use|karo|ye|yeh|vo|wo|file|audio)\\b", " ").trim();
+        if (rest.length() >= 3 && names != null) {
+            int k = matchAudio(names, rest);
+            if (k >= 0 && !(k == 0 && rest.isEmpty())) {
+                boolean real = false;
+                String n = names.get(k).toLowerCase(Locale.ROOT);
+                for (String w : rest.split("\\s+")) if (w.length() >= 3 && n.contains(w)) { real = true; break; }
+                if (real) return k;
+            }
+        }
+        if (Boolean.TRUE.equals(yn)) return current;
+        if (Boolean.FALSE.equals(yn)) return -2;
+        return -1;
+    }
 }

@@ -255,6 +255,10 @@ public class PanelActivity extends Activity {
             String audioPerm = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO"
                     : Manifest.permission.READ_EXTERNAL_STORAGE;
             if (!has(audioPerm)) need.add(audioPerm);
+            if (Build.VERSION.SDK_INT >= 33) {   // v37-video: scene images + CapCut export check
+                if (!has("android.permission.READ_MEDIA_IMAGES")) need.add("android.permission.READ_MEDIA_IMAGES");
+                if (!has("android.permission.READ_MEDIA_VIDEO")) need.add("android.permission.READ_MEDIA_VIDEO");
+            }
             if (TermuxBridge.installed(this) && !has(TermuxBridge.PERM)) need.add(TermuxBridge.PERM);
             if (need.isEmpty()) toast("Saari runtime permissions pehle se allowed hain.");
             else requestPermissions(need.toArray(new String[0]), REQ_PERMS);
@@ -283,6 +287,13 @@ public class PanelActivity extends Activity {
                         + (Build.VERSION.SDK_INT >= 33 ? "READ_MEDIA_AUDIO" : "READ_EXTERNAL_STORAGE") + ").",
                 has(audioP), "Allow karo",
                 v -> requestPermissions(new String[]{audioP}, REQ_PERMS));
+
+        if (Build.VERSION.SDK_INT >= 33) {   // v37-video
+            final String[] mediaP = {"android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"};
+            permCard("Photos & videos", "Video editor ke liye: AI apps ki save ki hui scene images dhoondhna aur CapCut ka export check karna (READ_MEDIA_IMAGES / VIDEO).",
+                    has(mediaP[0]) && has(mediaP[1]), "Allow karo",
+                    v -> requestPermissions(mediaP, REQ_PERMS));
+        }
 
         if (Build.VERSION.SDK_INT >= 31) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);

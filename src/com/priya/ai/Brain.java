@@ -30,6 +30,7 @@ final class Brain {
             + "Jaankari / latest info → research ya web_fetch. Baad mein / roz wala kaam → schedule_task. Lambe kaam → job_status. "
             + "Tareeka: PLAN → ACT → VERIFY → REPORT. 'Ho gaya' sirf VERIFIED par; JOB_STARTED / UNVERIFIED / PARTIAL / FAILED ho to wahi sach batao. "
             + "Fail ho to wajah socho aur doosra tareeka (doosra tool bhi); 3 alag koshish ke baad ruk kar batao kya try kiya. "
+            + "Sachin ki recording/voiceover se video edit / faceless video / reel banana ho to video_edit_job (Pro Video Editor: confirm, plan, AI app images, VPN, CapCut, verify); job ke sawaal ka jawab video_edit_job(reply). " // v37-video
             + "Kuch bhi DELETE/REMOVE/RESET/uninstall kabhi nahi. Paisa kharch, payment, purchase, subscription, recharge kabhi nahi. Message/email se pehle recipient verify. ";
 
     /** Added to the live system prompt. */

@@ -110,4 +110,45 @@ final class FfmpegCmd {
     }
 
     private static int even(int v) { return v % 2 == 0 ? v : v + 1; }
+    /** What {@link #probe} printed: size (bytes), duration (s), width, height; size −1 = file missing/unreadable. */
+    static final class Probe {
+        long size = -1;
+        double duration = -1;
+        int width, height;
+    }
+
+    static Probe parseProbe(String stdout) {
+        Probe p = new Probe();
+        if (stdout == null) return p;
+        for (String raw : stdout.split("\n")) {
+            String l = raw.trim();
+            if (l.isEmpty()) continue;
+            try {
+                if (l.matches("\\d+x\\d+.*")) {
+                    String[] wh = l.split("x");
+                    p.width = Integer.parseInt(wh[0].trim());
+                    p.height = Integer.parseInt(wh[1].replaceAll("[^0-9].*$", "").trim());
+                } else if (p.size < 0 && l.matches("\\d+")) {
+                    p.size = Long.parseLong(l);
+                } else if (p.duration < 0 && l.matches("[0-9.]+")) {
+                    p.duration = Double.parseDouble(l);
+                }
+            } catch (Exception ignored) { }
+        }
+        return p;
+    }
+
+    /**
+     * Export check: real size, a video stream, and a length that fits the plan (CapCut may add a short outro, so up
+     * to +4 s is accepted; shorter than plan − 1.5 s means the audio/scenes were cut). Returns null when OK, else why.
+     */
+    static String checkExport(Probe p, double planned) {
+        if (p == null || p.size < 0) return "file nahi mili ya khaali hai";
+        if (p.size < 200 * 1024) return "file bahut chhoti hai (" + p.size / 1024 + " KB)";
+        if (p.width <= 0 || p.height <= 0) return "file mein video stream nahi mila";
+        if (p.duration <= 0) return "duration nahi padh payi";
+        if (planned > 0 && p.duration < planned - 1.5) return String.format(Locale.ROOT, "video chhota hai (%.1fs, plan %.1fs)", p.duration, planned);
+        if (planned > 0 && p.duration > planned + 4.0) return String.format(Locale.ROOT, "video lamba hai (%.1fs, plan %.1fs)", p.duration, planned);
+        return null;
+    }
 }

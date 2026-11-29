@@ -81,6 +81,15 @@ final class BrainTools {
                         .put("aspect", str("9:16 (default, Shorts/Reels) or 16:9 (YouTube) or 1:1"))
                         .put("ken_burns", bool("Slow zoom motion on images, default true"))
                         .put("script_if_no_audio", str("Only when there is NO audio: the narration text to voice with TTS"))));
+        // v37-video: Pro Video Editor job
+        a.put(fn("video_edit_job", "PRO VIDEO EDITOR: Sachin ki recording (voiceover) se poora faceless video edit karwao, professional editor ki tarah, background mein: audio chun kar unse CONFIRM, audio samajhna (transcript, mood, hook), research, edit plan (scenes/captions/transitions, plan.md), har scene ki image AI app se screen par (Gemini app > WhatsApp Meta AI > ChatGPT, fail ho to Nano Banana API), VPN check, CapCut mein edit + captions + 1080p export, ffprobe se verify; CapCut na chale to ffmpeg se poora render (saaf batata hai). Returns JOB_STARTED. Job beech mein Sachin se sawaal poochhta hai (SYSTEM NOTE): unka jawab isi tool ko reply mein do.",
+                new JSONObject().put("audio_hint", str("Kaunsa audio: Sachin ke shabd, e.g. 'latest', 'horror story wala', file ka naam. Empty = sabse naya"))
+                        .put("style", str("Visual style, e.g. 'dark cinematic', 'anime', 'realistic documentary'. Empty = niche ke hisaab se best"))
+                        .put("length", str("Video length: '30s', '1 min', 'full' (default = poora audio)"))
+                        .put("image_source", str("Optional: gemini | meta | chatgpt | api (Sachin ne koi app kahi ho to)"))
+                        .put("editor", str("capcut (default) | ffmpeg (Maya khud render kare)"))
+                        .put("vpn_app_ok", bool("true sirf jab Sachin ne kaha ho ki VPN app tum khud khol kar on kar sakti ho"))
+                        .put("reply", str("SIRF jab chal rahe video job ne sawaal poochha ho: Sachin ka jawab unke shabdon mein (haan / 2 / VPN on kar diya / nahi)"))));
         a.put(fn("job_status", "Check a background job (video etc.). wait_sec>0 waits for it to finish (max 600).",
                 new JSONObject().put("job_id", str("Job id from JOB_STARTED; empty = latest job"))
                         .put("wait_sec", integer("Seconds to wait, default 0"))));
@@ -145,6 +154,7 @@ final class BrainTools {
             case "make_faceless_video":
                 return Studio.startFacelessVideo(ctx, args.optString("audio_path", ""), args.optString("topic", ""), args.optString("style", ""),
                         args.optString("aspect", "9:16"), args.optBoolean("ken_burns", true), args.optString("script_if_no_audio", ""));
+            case "video_edit_job":   return VideoPipeline.tool(ctx, args);   // v37-video
             case "job_status":       return PriyaJobs.status(args.optString("job_id", ""), args.optInt("wait_sec", 0));
             case "email_compose":    return emailCompose(ctx, args.optString("to", ""), args.optString("subject", ""), args.optString("body", ""));
             case "notify_owner":
