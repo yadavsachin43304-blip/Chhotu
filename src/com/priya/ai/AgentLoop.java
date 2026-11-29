@@ -50,7 +50,12 @@ final class AgentLoop {
         plan.goal = TaskPlan.clip(task, 200);
     }
 
-    AgentLoop attach(PriyaJobs.Job j) { job = j; return this; }
+    AgentLoop attach(PriyaJobs.Job j) {
+        job = j;
+        JSONArray sc = sched.optJSONArray("scopes");   // screen is busy from the planning phase on (BUSY gate in PriyaService)
+        if (j != null && sc != null) for (int i = 0; i < sc.length(); i++) if ("phone".equals(sc.optString(i))) j.phone = true;
+        return this;
+    }
 
     private boolean cancelled() { return (job != null && job.cancel) || plan.cancelled; }
 

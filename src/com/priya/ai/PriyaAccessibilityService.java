@@ -62,18 +62,25 @@ public class PriyaAccessibilityService extends AccessibilityService {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] ok = {false};
         boolean sent;
+        boolean lifted = TaskPanel.beforeGesture(g); // v37-agent: Maya's tap passes through the task panel's Stop pill
+        long liftMs = 0;
         try {
-            sent = dispatchGesture(g, new GestureResultCallback() {
-                @Override public void onCompleted(GestureDescription d) { ok[0] = true; latch.countDown(); }
-                @Override public void onCancelled(GestureDescription d) { latch.countDown(); }
-            }, null);
-        } catch (Exception e) {
-            return false;
+            try {
+                sent = dispatchGesture(g, new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription d) { ok[0] = true; latch.countDown(); }
+                    @Override public void onCancelled(GestureDescription d) { latch.countDown(); }
+                }, null);
+            } catch (Exception e) {
+                return false;
+            }
+            if (!sent) return false;
+            if (Looper.myLooper() == Looper.getMainLooper()) { liftMs = timeoutMs; return true; } // cannot block the main thread
+            try { latch.await(timeoutMs, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
+            liftMs = 150;
+            return ok[0];
+        } finally {
+            if (lifted) TaskPanel.afterGesture(liftMs);
         }
-        if (!sent) return false;
-        if (Looper.myLooper() == Looper.getMainLooper()) return true; // cannot block the main thread
-        try { latch.await(timeoutMs, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) { }
-        return ok[0];
     }
 
     private static long clampDur(long ms) {

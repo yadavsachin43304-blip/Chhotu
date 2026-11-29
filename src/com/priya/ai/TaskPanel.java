@@ -1,7 +1,9 @@
 package com.priya.ai;
 
 import android.graphics.Color;
+import android.accessibilityservice.GestureDescription;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,12 +14,16 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 /**
  * v37-agent: small always-on-top task panel while a planned job runs: plan, ✓ done steps, ▶ current step, Stop.
  * Added through the accessibility service as TYPE_ACCESSIBILITY_OVERLAY (no extra permission).
  * Two windows so the apps Maya drives keep getting taps:
  *  - text window: FLAG_NOT_TOUCHABLE (every touch / injected gesture passes through to the app below);
  *  - button pill (top-right, small): ▾/▸ collapse + ■ Stop, FLAG_NOT_TOUCH_MODAL so touches outside it pass through.
+ *    Maya's own injected gestures that hit the pill pass through it too (beforeGesture/afterGesture) and never press Stop.
  * Our own windows are never part of read_screen (PriyaAccessibilityService.roots() skips Maya's package).
  * look_at_screen screenshots may include the panel; it is translucent and collapses to one line.
  * Everything runs on the main thread; all calls are safe from any thread and no-ops without accessibility.
@@ -34,6 +40,10 @@ final class TaskPanel {
     private static volatile boolean collapsed = false;
     private static volatile String lastFull = "", lastShort = "";
     private static StopListener stop;
+    private static WindowManager.LayoutParams pillLp;
+    /** Taps on the pill before this uptime are treated as Maya's own injected gesture, not the owner's. */
+    private static volatile long ignoreTapsUntil;
+    private static volatile int lifts;
 
     private TaskPanel() {}
 
@@ -67,7 +77,7 @@ final class TaskPanel {
                     if (pill != null) wm.removeView(pill);
                 }
             } catch (Throwable ignored) { }
-            text = null; pill = null; fold = null; wm = null; stop = null;
+            text = null; pill = null; fold = null; wm = null; stop = null; pillLp = null; lifts = 0;
         }, Math.max(0, delayMs));
     }
 
@@ -120,10 +130,11 @@ final class TaskPanel {
         pill.setBackground(bg(0xE61B1430));
         pill.setPadding(dp(4), dp(2), dp(4), dp(2));
         fold = button(a, "▾");
-        fold.setOnClickListener(v -> { collapsed = !collapsed; render(); });
+        fold.setOnClickListener(v -> { if (android.os.SystemClock.uptimeMillis() < ignoreTapsUntil) return; collapsed = !collapsed; render(); });
         TextView stopBtn = button(a, "■ Stop");
         stopBtn.setTextColor(0xFFFF8A80);
         stopBtn.setOnClickListener(v -> {
+            if (android.os.SystemClock.uptimeMillis() < ignoreTapsUntil) return; // Maya's own tap landed here
             StopListener s = stop;
             if (s != null) { try { s.onStop(); } catch (Throwable ignored) { } }
         });
@@ -139,6 +150,70 @@ final class TaskPanel {
         pl.x = dp(8);
         pl.y = top;
         wm.addView(pill, pl);
+        pillLp = pl;
+    }
+
+    // ------------------------------------------------------------------ injected gestures pass through the pill
+
+    /**
+     * Called by PriyaAccessibilityService right before it dispatches a gesture. When the gesture touches the pill, the
+     * pill is made NOT_TOUCHABLE for the gesture's duration (so the app below gets Maya's tap, e.g. a ⋮ menu at the top
+     * right) and taps on it are ignored meanwhile. Returns true when the pill was lifted (then call afterGesture).
+     */
+    static boolean beforeGesture(GestureDescription g) {
+        try {
+            if (g == null || pill == null) return false;
+            final RectF gb = new RectF();
+            long dur = 0;
+            boolean first = true;
+            for (int i = 0; i < g.getStrokeCount(); i++) {
+                GestureDescription.StrokeDescription st = g.getStroke(i);
+                RectF r = new RectF();
+                st.getPath().computeBounds(r, true);
+                if (first) { gb.set(r); first = false; } else gb.union(r);
+                dur = Math.max(dur, st.getStartTime() + st.getDuration());
+            }
+            if (first) return false;
+            final long until = android.os.SystemClock.uptimeMillis() + dur + 450;
+            if (Looper.myLooper() == Looper.getMainLooper()) return lift(gb, until);
+            final boolean[] res = {false};
+            final CountDownLatch l = new CountDownLatch(1);
+            MAIN.post(() -> { try { res[0] = lift(gb, until); } catch (Throwable ignored) { } l.countDown(); });
+            l.await(400, TimeUnit.MILLISECONDS);
+            return res[0];
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Main thread. */
+    private static boolean lift(RectF gb, long until) {
+        if (pill == null || wm == null || pillLp == null || pill.getWidth() == 0) return false;
+        int[] at = new int[2];
+        pill.getLocationOnScreen(at);
+        RectF pr = new RectF(at[0] - 4, at[1] - 4, at[0] + pill.getWidth() + 4, at[1] + pill.getHeight() + 4);
+        if (!pr.intersects(gb.left - 1, gb.top - 1, gb.right + 1, gb.bottom + 1)) return false;
+        ignoreTapsUntil = Math.max(ignoreTapsUntil, until);
+        lifts++;
+        if ((pillLp.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0) {
+            pillLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(pill, pillLp);
+        }
+        return true;
+    }
+
+    /** Restores the pill's touch after a lifted gesture (delayMs lets a non-blocking dispatch finish first). */
+    static void afterGesture(long delayMs) {
+        MAIN.postDelayed(() -> {
+            try {
+                if (--lifts > 0) return;
+                lifts = 0;
+                if (pill != null && wm != null && pillLp != null && (pillLp.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) {
+                    pillLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    wm.updateViewLayout(pill, pillLp);
+                }
+            } catch (Throwable ignored) { }
+        }, Math.max(0, delayMs));
     }
 
     private static TextView button(android.content.Context c, String label) {

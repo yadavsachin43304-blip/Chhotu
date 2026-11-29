@@ -183,7 +183,7 @@ final class TaskPlan {
     private static final Pattern P_CANCEL = Pattern.compile("(?iu)\\b(cancel|band karo|band kar do|kaam band|stop|chhodo sab|rehne do sab|बंद करो|कैंसल)\\b");
     private static final Pattern P_SKIP = Pattern.compile("(?iu)(step|kadam|ise|isko|ye wala|yeh wala|ये|इसे).{0,12}(chhodo|chhod do|skip|rehne do|mat karo|छोड़ो|छोड़ दो)|^skip|skip karo|skip kar do");
     private static final Pattern P_FIRST = Pattern.compile("(?iu)^(?:nahi,?\\s*|ruko,?\\s*)?pehle\\s+(.+?)(?:\\s+karo|\\s+kar do|\\s+kijiye)?(?:,?\\s*phir.*)?$|^पहले\\s+(.+?)(?:\\s+करो)?$");
-    private static final Pattern P_RESUME = Pattern.compile("(?iu)^(chalo|haan )?(aage badho|aage chalo|continue|resume|chalu karo|phir se shuru|shuru karo|karte raho|jaari rakho|chalo ab karo|आगे बढ़ो|चालू करो)");
+    private static final Pattern P_RESUME = Pattern.compile("(?iu)^(?:chalo,?\\s+|haan,?\\s+)?(aage badho|aage chalo|continue|resume|chalu karo|phir se shuru|shuru karo|karte raho|jaari rakho|chalo ab karo|आगे बढ़ो|चालू करो)");
     private static final Pattern P_PAUSE = Pattern.compile("(?iu)^(?:maya\\s+)?(thoda ruko|ek minute ruko|ek min ruko|ruko|ruk jao|pause|hold|ek second|ek minute|रुको|रुक जाओ)(?:\\s+(?:maya|ji|zara|please|ek minute|thoda))*$");
 
     /** Classifies what the owner said about the running plan (Hinglish). */
