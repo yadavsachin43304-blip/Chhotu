@@ -37,6 +37,9 @@ public class AudioEngine {
         void onSpeechEnd();
         /** A voice that is not the owner's kept talking (voice lock on). */
         default void onStranger() { }
+        /** v37-duplex: the mic stream pauses WITHOUT an owner utterance (mute, or she stopped talking while the call
+         *  audio was streamed). Only sends audioStreamEnd; must NOT count as an owner order. */
+        default void onStreamPause() { }
     }
 
     private static final int IN_RATE = 16000;
@@ -78,8 +81,101 @@ public class AudioEngine {
     /** Learned ratio mic-level / her-playback-level while she speaks (= how much of her own voice the mic hears). */
     private float couple = 0.8f;
 
+    // ---- v37-duplex: call-style full duplex
+    /** Session uses the hardware echo-cancelled call path and keeps the mic open while she speaks. */
+    private boolean duplex = false;
+    /** Privacy mute: frames never leave the mic thread. */
+    private volatile boolean muted = false;
+    /** After an interruption the floor is the user's: the 350 ms speaking tail must not end his utterance. */
+    private volatile boolean userFloor = false;
+    /** Last time the mic heard energy clearly above her echo / the room (= someone really talking). */
+    private volatile long lastUserEnergyMs = -100000;
+    /** True while the mic is streamed to Gemini during her speech (server VAD can interrupt). */
+    private volatile boolean dStreaming = false;
+    /** Server interrupts that came with no local voice energy (= probably her own echo). 2 -> echoFallback. */
+    private int suspiciousInterrupts = 0;
+    /** This session's AEC let her echo through: stop streaming during her speech, local owner barge-in only. */
+    private volatile boolean echoFallback = false;
+    private int bargeDecay = 2;
+    /** v37-duplex: learned, time-aligned estimate of her own voice in the mic (see EchoRef). */
+    private final EchoRef echoRef = new EchoRef(1.0f);
+    /** v37-duplex: the measured echo residual is too loud to stream the mic to Gemini while she speaks. */
+    private volatile boolean echoLoud = true;
+    /** Counters for QA / debugging. */
+    public static volatile int localBarges = 0, serverInterrupts = 0;
+    public static volatile long lastBargeMs = 0;
+
+    public void setMuted(boolean m) {
+        muted = m;
+        if (m) { PriyaBus.micLevel = 0f; PriyaBus.userTalking = false; }
+    }
+
+    public boolean isMuted() { return muted; }
+    public boolean isDuplex() { return duplex; }
+    public boolean echoFallback() { return echoFallback; }
+
+    private volatile long lastDStreamMs = -100000;
+
+    /**
+     * True when the only audio streamed in the last ~2.5 s was the call stream during her speech with no real voice
+     * on the mic: a transcript arriving now is most likely her own echo, never an owner order.
+     */
+    public boolean echoOnlyRecently() {
+        long now = SystemClock.elapsedRealtime();
+        return now - lastDStreamMs < 2500 && now - lastUserEnergyMs > 3000;
+    }
+
+    /** Someone (not her echo) was audible on the mic within the last ms milliseconds. */
+    public boolean userEnergyRecent(long ms) {
+        return SystemClock.elapsedRealtime() - lastUserEnergyMs < ms;
+    }
+
+    /** Tap on the avatar / a spoken stop word: cut her current reply now (drops the rest of it). */
+    public void userStop() {
+        stopNow();
+        // v37-duplex: a tap / stop word is not him talking now: keep the speaking tail so her echo tail is not
+        // taken for an utterance of his
+        userFloor = false;
+    }
+
+    private void stopNow() {
+        if (generating) dropOld = true;
+        lastBargeMs = SystemClock.elapsedRealtime();
+        interruptPlayback();
+    }
+
+    /**
+     * Gemini said "interrupted". If the mic was streamed during her speech and NO local voice energy was seen,
+     * the server most likely heard her own echo: after 2 such cases this session falls back to local barge-in only.
+     */
+    public void noteServerInterrupt() {
+        serverInterrupts++;
+        if (!duplex || echoFallback || !dStreaming) return;
+        if (SystemClock.elapsedRealtime() - lastUserEnergyMs > 1200) {
+            suspiciousInterrupts++;
+            android.util.Log.w(TAG, "server interrupt without local voice (" + suspiciousInterrupts + ")");
+            if (suspiciousInterrupts >= 2) {
+                echoFallback = true;
+                PriyaBus.echoInfo = PriyaBus.echoInfo + " | echo fallback";
+                android.util.Log.w(TAG, "echo leaks through AEC: local barge-in only for this session");
+            }
+        }
+    }
+
     /** 0 = Dheere (old behaviour), 1 = Normal, 2 = Turant (default). */
+    private int bargeLevel = 2;
+
     public void setBargeLevel(int level) {
+        bargeLevel = level;
+        bargeDecay = 2;
+        if (duplex && level != 0) {
+            // v37-duplex: with hardware AEC the echo is small, so the owner's voice only has to be CLEARLY above the
+            // learned echo for ~250 ms (Turant) / ~330 ms (Normal). Old 0.7 s / 2.4x practically never fired.
+            legacyBarge = false; bargeDecay = 1;
+            bargeNeed = level == 1 ? 14 : 9; bargeBaseMul = 1.6f; bargeFloorMul = 1.6f; bargeEchoMul = 1.5f;
+            bargeGraceMs = level == 1 ? 400 : 250; hangShort = 20; hangLong = 28;
+            return;
+        }
         switch (level) {
             case 0:
                 legacyBarge = true; bargeNeed = natural ? 35 : 28; bargeGraceMs = 900; hangShort = 28; hangLong = 32;
@@ -112,10 +208,31 @@ public class AudioEngine {
     }
 
     public String start(MicSink sink, boolean strictEcho, int sensitivity, boolean forceSpeaker, boolean naturalVoice) {
+        return start(sink, strictEcho, sensitivity, forceSpeaker, naturalVoice, false);
+    }
+
+    /**
+     * @param callDuplex v37: call-style full duplex. Output goes on the VOICE_COMMUNICATION path in
+     *     MODE_IN_COMMUNICATION, because that is the path whose signal the phone's echo canceller uses as its
+     *     reference (on most HALs USAGE_ASSISTANT/media plays on another mixer output the AEC never sees, which is why
+     *     the old HD mode needed the echo guard). The mic keeps streaming while she speaks (no gating).
+     */
+    public String start(MicSink sink, boolean strictEcho, int sensitivity, boolean forceSpeaker, boolean naturalVoice,
+                        boolean callDuplex) {
+        this.duplex = callDuplex;
+        if (callDuplex) { naturalVoice = false; strictEcho = true; } // strictEcho = local barge branch while she talks
         this.strictEcho = strictEcho;
         this.natural = naturalVoice;
+        this.userFloor = false;
+        this.dStreaming = false;
+        this.echoFallback = false;
+        this.suspiciousInterrupts = 0;
+        this.echoLoud = true;
+        // v37-duplex: before anything is learned assume the worst plausible echo (no AEC = 1.2, AEC = 0.6)
+        echoRef.reset(AcousticEchoCanceler.isAvailable() ? 0.6f : 1.2f);
         this.forceSpeaker = forceSpeaker;
         this.mult = Math.max(1.3f, 3.0f - 0.17f * sensitivity);
+        setBargeLevel(bargeLevel); // v37-duplex: the tuning depends on the mode chosen above
 
         int minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         int bufSize = Math.max(minBuf * 2, IN_RATE);
@@ -155,7 +272,8 @@ public class AudioEngine {
         info.append("AEC ").append(aec != null ? "on" : "n/a")
                 .append(" | NS ").append(ns != null ? "on" : "n/a")
                 .append(" | AGC ").append(agc != null ? "on" : "n/a")
-                .append(strictEcho ? " | echo guard on" : " | echo guard off")
+                .append(duplex ? " | call duplex (mic open while she talks)"
+                        : (strictEcho ? " | echo guard on" : " | echo guard off"))
                 .append(natural ? " | HD voice 24kHz" : " | call-mode voice");
 
         int outMin = AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -240,6 +358,9 @@ public class AudioEngine {
     private volatile int flushReq = 0;
     /** Smoothed level of what is actually leaving the speaker now (16-bit RMS scale); barge-in reference. */
     private volatile float outRms = 0f;
+    /** v37-duplex: level of the slice at the playback head right now (no hold) and when it was published. */
+    private volatile float outInst = 0f;
+    private volatile long outInstMs = 0;
     private volatile long replyStart = 0;
     private volatile int cushionMs = CUSHION_START_MS;
     /** Underruns detected by this engine (real drains mid-reply). */
@@ -253,8 +374,8 @@ public class AudioEngine {
     }
 
     private void bargeIn() {
-        if (generating) dropOld = true;
-        interruptPlayback();
+        localBarges++;
+        stopNow(); // the floor is his (userFloor stays set by interruptPlayback)
     }
 
     /** Output level 0..1 of the audio playing right now (also published as PriyaBus.outLevel). */
@@ -263,6 +384,7 @@ public class AudioEngine {
     /** Called on the WebSocket thread: only bookkeeping + enqueue, never touches the AudioTrack. */
     public void playChunk(byte[] pcm24k) {
         if (!running || pcm24k == null || pcm24k.length < 2 || dropOld) return;
+        userFloor = false; // v37-duplex: her new reply
         long now = SystemClock.elapsedRealtime();
         if (now > speakEnd + 300) replyStart = now;
         if (!natural) setCommMode(true);
@@ -274,6 +396,7 @@ public class AudioEngine {
 
     /** Thread-safe, non-blocking: the play thread fades out + flushes within ~20 ms. */
     public void interruptPlayback() {
+        userFloor = true; // v37-duplex
         playQueue.clear();
         flushReq++;
         speakEnd = SystemClock.elapsedRealtime();
@@ -319,6 +442,7 @@ public class AudioEngine {
         while (lvlR != lvlW && lvlFrame[lvlR % RING] <= h) { lv = lvlVal[lvlR % RING]; lvlR++; }
         if (lv >= 0f) {
             outRms = Math.max(lv, outRms * 0.97f); // slow decay: echo between her words never looks like a barge-in
+            outInst = lv; outInstMs = now; // v37-duplex: un-held level for the time-aligned echo reference
             PriyaBus.outLevel = Math.min(1f, lv / 7000f);
             int k = (lvlR - 1) % RING;
             PriyaBus.mouthWide = lvlWide[k];
@@ -344,6 +468,7 @@ public class AudioEngine {
         } catch (Throwable ignored) { }
         lvlR = lvlW;
         outRms = 0f;
+        outInst = 0f;
         PriyaBus.outLevel = 0f;
         PriyaBus.mouthWide = 0f;
         PriyaBus.mouthRound = 0f;
@@ -513,20 +638,44 @@ public class AudioEngine {
         } catch (Exception ignored) { }
     }
 
+    private int prevMode = AudioManager.MODE_NORMAL;
+    private boolean prevSpeaker = false, commDeviceSet = false;
+
+    /** v37-duplex: loudspeaker in call mode (earpiece is the call default). API 31+: setCommunicationDevice. */
+    private void speakerOn() {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    if (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        commDeviceSet = am.setCommunicationDevice(d);
+                        if (commDeviceSet) return;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        am.setSpeakerphoneOn(true);
+    }
+
     private synchronized void setCommMode(boolean on) {
         if (am == null || on == commMode) return;
         commMode = on;
         try {
             if (on) {
+                try { prevMode = am.getMode(); prevSpeaker = am.isSpeakerphoneOn(); } catch (Throwable ignored) { }
                 am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                if (forceSpeaker && !headsetConnected()) am.setSpeakerphoneOn(true);
+                if (forceSpeaker && !headsetConnected()) speakerOn();
                 int max = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
                 if (am.getStreamVolume(AudioManager.STREAM_VOICE_CALL) < max * 0.6) {
                     am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (int) (max * 0.8), 0);
                 }
             } else {
-                am.setSpeakerphoneOn(false);
-                am.setMode(AudioManager.MODE_NORMAL);
+                // v37-duplex: restore what the phone had before the session
+                if (commDeviceSet && android.os.Build.VERSION.SDK_INT >= 31) {
+                    try { am.clearCommunicationDevice(); } catch (Throwable ignored) { }
+                }
+                commDeviceSet = false;
+                am.setSpeakerphoneOn(prevSpeaker);
+                am.setMode(prevMode == AudioManager.MODE_IN_COMMUNICATION ? AudioManager.MODE_NORMAL : prevMode);
             }
         } catch (Exception ignored) { }
     }
@@ -667,6 +816,11 @@ public class AudioEngine {
         return ownerVoice(pitches);
     }
 
+    private static <T> java.util.List<T> lastN(java.util.ArrayDeque<T> q, int n) {
+        java.util.List<T> out = new java.util.ArrayList<>(q);
+        return out.size() <= n ? out : new java.util.ArrayList<>(out.subList(out.size() - n, out.size()));
+    }
+
     private boolean ownerVoice(java.util.List<Float> pitches) {
         if (ownerF0 <= 0f) return true;
         float m = median(pitches);
@@ -743,6 +897,7 @@ public class AudioEngine {
         long lastStranger = 0;
         int loud = 0;
         int bargeLoud = 0;
+        int bargeHits = 0; // v37-duplex
         int hang = 0;
         float floor = 300f;
         float smooth = 0f;
@@ -761,6 +916,23 @@ public class AudioEngine {
                 SystemClock.sleep(10);
                 continue;
             }
+            // v37-duplex: privacy mute (like a call). The frame is wiped here and never analysed or streamed; an open
+            // stream is closed with audioStreamEnd only (no owner order). The recorder keeps running so unmute is
+            // instant and the AEC stays converged.
+            if (muted) {
+                java.util.Arrays.fill(frame, (short) 0);
+                if (dStreaming || (inSpeech && !deciding && !rejected)) {
+                    sendLen = 0;
+                    sink.onStreamPause();
+                }
+                dStreaming = false;
+                inSpeech = false; deciding = false; rejected = false; ownerUtt = false;
+                pending.clear(); preroll.clear(); recentPitch.clear(); recentMfcc.clear();
+                loud = 0; bargeLoud = 0; hang = 0; smooth = 0f;
+                PriyaBus.userTalking = false;
+                PriyaBus.micLevel = 0f;
+                continue;
+            }
             double sum = 0;
             for (int i = 0; i < n; i++) sum += (double) frame[i] * frame[i];
             float rms = (float) Math.sqrt(sum / n);
@@ -773,39 +945,89 @@ public class AudioEngine {
             if (f0 > 0) { recentPitch.addLast(f0); if (recentPitch.size() > 12) recentPitch.removeFirst(); }
             if (mf != null) { recentMfcc.addLast(mf); if (recentMfcc.size() > 25) recentMfcc.removeFirst(); }
 
-            boolean speaking = isSpeaking();
+            // v37-duplex: after an interruption the floor is his (the 350 ms tail must not end his utterance)
+            boolean speaking = isSpeaking() && !userFloor;
+            long nowMs = SystemClock.elapsedRealtime();
+            // v37-duplex: time-aligned echo reference (fed every frame so the speaker history stays continuous)
+            if (duplex) echoRef.push(nowMs - outInstMs < 80 ? outInst : 0f);
 
             if (speaking && strictEcho) {
                 // Barge-in (roka-toki): a clearly loud, sustained voice (the owner's, if voice lock is on) cuts Priya off.
-                if (outRms > 600f) {
+                // v37-duplex: owner candidate = clearly above the most echo this frame can hold (EchoRef); echo-only
+                // frames teach the model, candidate frames never do (his voice can't raise his own threshold)
+                float dThr = 0f;
+                if (duplex) {
+                    dThr = Math.max(MIN_THR * bargeBaseMul, echoRef.echo() * bargeEchoMul + floor * 1.5f);
+                    if (rms > dThr) lastUserEnergyMs = nowMs;
+                    else if (bargeLoud == 0 && nowMs - lastUserEnergyMs > 400) echoRef.learn(rms - floor);
+                }
+                if (!duplex && outRms > 600f) {
                     // learn how loud her own voice comes back into the mic: the LOWEST ratio seen is pure echo,
                     // the owner's voice only ever raises it (so the threshold follows her volume and the room)
                     float ratio = rms / Math.max(outRms, 1f);
                     couple += (ratio - couple) * (ratio < couple ? 0.15f : 0.004f);
                     couple = Math.max(0.05f, Math.min(2.5f, couple));
                 }
-                float bargeThr = legacyBarge
+                float echoEst = couple * outRms;
+                if (!duplex && rms > MIN_THR && rms > echoEst * 1.6f + floor * 2f) lastUserEnergyMs = nowMs;
+                // v37-duplex: true duplex = the (echo-cancelled) mic is streamed while she speaks, so Gemini's own VAD
+                // interrupts her the moment he talks. Not with Voice Lock (a stranger must never be able to cut her
+                // off or command her: then only the local owner-verified barge-in below) and not after this
+                // session's AEC was caught leaking her echo.
+                // Also not until the echo of her voice was MEASURED low: EchoRef warm and its coupling < 0.10
+                // (QA: = AEC residual up to ~0.2 of her level, about -14 dB; stop again above 0.14). The estimate
+                // starts high and only comes down with evidence, so a loud residual (which would let Gemini's VAD
+                // cut her off with her own voice) is never streamed. Local barge-in covers him meanwhile.
+                if (duplex) {
+                    float cp = echoRef.couple();
+                    if (!echoRef.warm() || cp > 0.14f) echoLoud = true; else if (cp < 0.10f) echoLoud = false;
+                }
+                boolean streamNow = duplex && !lockOn() && !echoFallback && !echoLoud;
+                if (streamNow) {
+                    if (!dStreaming) { dStreaming = true; sendLen = 0; }
+                    emit(sink, toBytes(frame));
+                    lastDStreamMs = nowMs;
+                    preroll.clear();
+                } else if (dStreaming) {
+                    dStreaming = false; flushSend(sink); sink.onStreamPause();
+                }
+                float bargeThr = duplex && !legacyBarge ? dThr : legacyBarge
                         ? Math.max(MIN_THR * 5f, Math.max(floor * mult * 6f, outRms * (natural ? 2.4f : 1.5f)))
                         : Math.max(MIN_THR * bargeBaseMul, Math.max(floor * mult * bargeFloorMul, couple * outRms * bargeEchoMul + floor * 1.5f));
                 boolean grace = SystemClock.elapsedRealtime() - replyStart < bargeGraceMs;
-                bargeLoud = (!grace && rms > bargeThr) ? bargeLoud + 1 : Math.max(0, bargeLoud - 2);
+                if (duplex && !legacyBarge) {
+                    // v37-duplex: a syllable dip of his voice (still above half the threshold) holds the count
+                    // and a voice at 2x the threshold counts 1.5 (a clear "ruko" stops her ~60 ms sooner). Points are
+                    // kept in halves: bargeLoud = 2 x points. At least 6 frames (120 ms) above threshold either way.
+                    if (grace) { bargeLoud = 0; bargeHits = 0; }
+                    else if (rms > bargeThr) { bargeLoud += rms > bargeThr * 2f ? 3 : 2; bargeHits++; }
+                    else if (rms < bargeThr * 0.5f) { bargeLoud = Math.max(0, bargeLoud - 2 * bargeDecay); if (bargeLoud == 0) bargeHits = 0; }
+                } else
+                bargeLoud = (!grace && rms > bargeThr) ? bargeLoud + 1 : Math.max(0, bargeLoud - bargeDecay);
                 // sustained (~0.7 s) loud speech, and with voice lock: the owner's voice at a STRICTER confidence
                 // than normal listening, so her own echo through the speaker can't cut her off.
-                if (bargeLoud >= bargeNeed && (!lockOn() || bargeOwner(new java.util.ArrayList<>(recentPitch), new java.util.ArrayList<>(recentMfcc)))) {
-                    bargeLoud = 0;
+                boolean bargeEnough = duplex && !legacyBarge ? bargeLoud >= 2 * bargeNeed && bargeHits >= 6 : bargeLoud >= bargeNeed;
+                if (bargeEnough && (!lockOn() || bargeOwner(lastN(recentPitch, 15), lastN(recentMfcc, 15)))) {
+                    bargeLoud = 0; bargeHits = 0;
                     bargeIn();
                     inSpeech = true; deciding = false; rejected = false; uttFrames = 0; ownerUtt = false;
                     hang = hangFor(0);
                     loud = 0;
                     PriyaBus.userTalking = true;
-                    sink.onSpeechStart();
-                    for (byte[] b : preroll) emit(sink, b);
+                    if (dStreaming) {
+                        dStreaming = false; // already streamed: the call stream simply becomes his utterance
+                    } else {
+                        sink.onSpeechStart();
+                        for (byte[] b : preroll) emit(sink, b);
+                        emit(sink, toBytes(frame));
+                    }
                     preroll.clear();
-                    emit(sink, toBytes(frame));
                     continue;
                 }
-                preroll.addLast(toBytes(frame));
-                if (preroll.size() > PREROLL_FRAMES) preroll.removeFirst();
+                if (!dStreaming) {
+                    preroll.addLast(toBytes(frame));
+                    if (preroll.size() > PREROLL_FRAMES) preroll.removeFirst();
+                }
                 if (inSpeech) {
                     inSpeech = false;
                     if (!deciding && !rejected) { flushSend(sink); sink.onSpeechEnd(); }
@@ -814,13 +1036,34 @@ public class AudioEngine {
                 }
                 loud = 0;
                 hang = 0;
-                sendLen = 0;
+                if (!dStreaming) sendLen = 0;
                 continue;
             }
             bargeLoud = 0;
 
             float thr = Math.max(MIN_THR, floor * mult);
             boolean voice = rms > thr;
+
+            if (dStreaming) {
+                // v37-duplex: she stopped / was interrupted while the call audio was streamed
+                dStreaming = false;
+                // (only EchoRef's "clearly above her echo" counts: right after she stops, the mic still holds her echo
+                // tail, which the plain VAD would take for him - e.g. after a tap on the avatar)
+                if (!inSpeech && nowMs - lastUserEnergyMs < 300) {
+                    // he is talking right now (server VAD cut her): his utterance continues without a gap
+                    inSpeech = true; deciding = false; rejected = false; ownerUtt = false;
+                    uttFrames = 0; hang = hangFor(0); loud = 0;
+                    PriyaBus.userTalking = true;
+                    sink.onSpeechStart();
+                    emit(sink, toBytes(frame));
+                    preroll.clear();
+                    continue;
+                } else if (!inSpeech) {
+                    flushSend(sink);
+                    sink.onStreamPause();
+                }
+            }
+            if (voice) lastUserEnergyMs = nowMs;
 
             if (!inSpeech) {
                 floor = Math.min(5000f, Math.max(120f, floor * 0.99f + rms * 0.01f));

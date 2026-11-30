@@ -167,7 +167,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         int ph = Ui.dp(this, 16), pv = Ui.dp(this, 10);
         power.setPadding(ph, pv, ph, pv);
         power.setElevation(Ui.dp(this, 8));
-        power.setOnClickListener(v -> onMic());
+        power.setOnClickListener(v -> onPower()); // v37-duplex: pill = ON/OFF, big mic = call-style mute
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
@@ -246,7 +246,21 @@ public class MainActivity extends Activity implements ThemeView.Listener {
 
     // ------------------------------------------------------------------ mic / service
 
+    // v37-duplex: the big mic works like a call's mute button while Maya is ON; the ON/OFF pill starts/stops her.
     @Override public void onMic() {
+        if (PriyaBus.running()) {
+            boolean m = CallControl.toggleMute(this);
+            Toast.makeText(this, m ? "Mic mute: Maya ab aapko nahi sun rahi (kaam chalta rahega)"
+                    : "Mic on: Maya sun rahi hai", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (CallControl.isMuted(this)) CallControl.setMuted(this, false); // tapping the mic to start = wants to talk
+        onPower();
+    }
+
+    @Override public void onAvatarTap() { CallControl.stopSpeaking(); } // v37-duplex: tap Maya = chup
+
+    private void onPower() {
         if (PriyaBus.running()) {
             stopPriya();
             return;
