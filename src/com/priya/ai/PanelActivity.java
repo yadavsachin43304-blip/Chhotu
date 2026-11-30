@@ -798,6 +798,10 @@ public class PanelActivity extends Activity {
         cf.addView(Ui.switchRow(this, "3D avatar",
                 "Maya ki apni tasveer zinda: bolte waqt asli honth hilte hain, palak jhapakti hai, sir halka ghoomta hai, saans. Band karo ya phone support na kare to seedhi tasveer dikhegi.",
                 Prefs.avatar3D(this), (b, on) -> Prefs.setAvatar3D(this, on)));
+        // v37-avatar
+        cf.addView(Ui.switchRow(this, "Realistic video avatar",
+                "Maya ka asli jaisa chehra: uski apni tasveer se bani video - chup ho to palak jhapakti aur sir halka hilta hai, sunte waqt dhyan se dekhti hai, bolte waqt honth chalte hain. Jis avatar ki video nahi hai us par 3D avatar / tasveer dikhegi.",
+                Prefs.videoAvatar(this), (b, on) -> Prefs.setVideoAvatar(this, on)));
         content.addView(cf);
 
         // ---- v33: daily AI tools learning

@@ -103,6 +103,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
 
     /** Adds / removes the live avatar to match the Settings toggle; pictures are used if GL is off or broke. */
     private void ensureAvatar3D() {
+        if (syncVideoAvatar(Prefs.theme(this))) return;   // v37-avatar: realistic video face first
         boolean head = Maya3DHeadView.supported(this);
         boolean want = Prefs.avatar3D(this) && (head || LivePortraitView.supported(this));
         if (want && av3d == null) {
@@ -139,7 +140,61 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         view.setAvatar3D(false);
     }
 
+    // v37-avatar: realistic pre-rendered video face (VideoAvatarView) above the 3D head; falls back to the 3D path.
+    private VideoAvatarView vav;
+
+    /** Shows / drops the video face for character {@code t}; true while it is shown (then no GL avatar). */
+    private boolean syncVideoAvatar(int t) {
+        boolean want = Prefs.videoAvatar(this) && VideoAvatarView.available(this, t);
+        if (want) {
+            try {
+                if (vav == null) {
+                    dropAvatar3D();
+                    vav = new VideoAvatarView(this, false);
+                    vav.setOnFailed(this::videoAvatarFailed);
+                    root.addView(vav, 1, new FrameLayout.LayoutParams(1, 1));
+                }
+                vav.setStyle(t);
+                view.setAvatar3D(true);
+                placeAvatar3D();
+                return true;
+            } catch (Throwable e) {
+                VideoAvatarView.failed = true;
+                dropVideoAvatar();
+                return false;
+            }
+        }
+        dropVideoAvatar();
+        return false;
+    }
+
+    private void videoAvatarFailed() { dropVideoAvatar(); ensureAvatar3D(); }
+
+    private void dropVideoAvatar() {
+        if (vav == null) return;
+        try { vav.onPause(); } catch (Throwable ignored) { }
+        try { root.removeView(vav); } catch (Throwable ignored) { }
+        vav = null;
+        view.setAvatar3D(false);
+    }
+
+    private void placeVideoAvatar() {
+        android.graphics.RectF r = view.avatarRect();
+        if (r.width() < 2 || r.height() < 2) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) vav.getLayoutParams();
+        int w = Math.round(r.width()), h = Math.round(r.height());
+        int l = Math.round(r.left), t = Math.round(r.top);
+        android.graphics.RectF full = view.avatarImageRect();
+        vav.setImageRect(full.left - l, full.top - t, full.right - l, full.bottom - t);
+        if (lp.width == w && lp.height == h && lp.leftMargin == l && lp.topMargin == t) return;
+        lp.width = w; lp.height = h;
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = l; lp.topMargin = t;
+        vav.setLayoutParams(lp);
+    }
+
     private void placeAvatar3D() {
+        if (vav != null) { placeVideoAvatar(); return; }   // v37-avatar
         if (av3d == null) return;
         android.graphics.RectF r = view.avatarRect();
         if (r.width() < 2 || r.height() < 2) return;
@@ -202,6 +257,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         PriyaBus.appVisible = false;
         ui.removeCallbacks(powerTick);
         if (av3d != null) av3d.onPause();
+        if (vav != null) vav.onPause();   // v37-avatar
     }
 
     @Override protected void onResume() {
@@ -209,6 +265,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         PriyaBus.appVisible = true;
         ensureAvatar3D();
         if (av3d != null) av3d.onResume();
+        if (vav != null) vav.onResume();   // v37-avatar
         applyTheme(Prefs.theme(this));
         ui.removeCallbacks(powerTick);
         ui.post(powerTick);
@@ -234,6 +291,9 @@ public class MainActivity extends Activity implements ThemeView.Listener {
 
     private void applyTheme(int t) {
         view.setTheme(t);
+        if (vav != null || (Prefs.videoAvatar(this) && VideoAvatarView.available(this, t))) {   // v37-avatar
+            if (!syncVideoAvatar(t)) ensureAvatar3D();
+        }
         if (av3d != null) { ((AvatarGL) av3d).setStyle(t); placeAvatar3D(); }
         getWindow().setStatusBarColor(ThemeView.BG_TOP[t]);
         getWindow().setNavigationBarColor(ThemeView.BG_BOTTOM[t]);
