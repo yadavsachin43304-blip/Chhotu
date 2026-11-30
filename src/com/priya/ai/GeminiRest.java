@@ -293,6 +293,26 @@ final class GeminiRest {
         throw last;
     }
 
+    /** v37-merge: one screenshot (jpeg) + prompt -> text, for background workers that can't send images to a live session. */
+    static String imageText(Context c, byte[] jpeg, String prompt) throws Exception {
+        Exception last = null;
+        String b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP);
+        for (String m : textModels()) {
+            try {
+                JSONArray in = new JSONArray()
+                        .put(new JSONObject().put("type", "text").put("text", prompt))
+                        .put(new JSONObject().put("type", "image").put("data", b64).put("mime_type", "image/jpeg"));
+                JSONObject b = withThinking(new JSONObject().put("model", m).put("input", in).put("store", false), m, "low");
+                return outputText(create(c, b, ARGON.equals(m) ? 300 : 120));
+            } catch (Exception e) {
+                last = e;
+                noteFail(m, e);
+                if (!tryNext(e)) throw e;
+            }
+        }
+        throw last;
+    }
+
     static final class Media {
         byte[] bytes;
         String mime;

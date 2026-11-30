@@ -27,7 +27,8 @@ final class HeadlessAgent {
             "research", "web_fetch", "generate_text", "notify_owner", "job_status", "find_best_tool"));
     static final Set<String> PHONE = new HashSet<>(Arrays.asList(
             "open_app", "list_apps", "read_screen", "click_on_screen", "tap_at", "swipe", "scroll_until", "wait_for_text",
-            "dismiss_popup", "type_text", "phone_control", "youtube_play", "open_link", "web_search", "set_alarm"));
+            "dismiss_popup", "type_text", "phone_control", "youtube_play", "open_link", "web_search", "set_alarm",
+            "look_at_screen")); // v37-merge: screenshot vision for background workers (video scene images, icon-only UIs)
     static final Set<String> CONTENT = new HashSet<>(Arrays.asList(
             "generate_image", "text_to_speech", "make_faceless_video", "list_recent_audio",
             "video_edit_job")); // v37-agent: planner may call the video pipeline tool when it is declared
@@ -86,6 +87,29 @@ final class HeadlessAgent {
             if (agentDepth >= AgentRunner.MAX_DEPTH) allowed.remove("agent_handoff");
         }
         exec = new ActionExecutor(ctx, new MemoryStore(ctx));
+        exec.setImageSink(jpg -> lastShot = jpg); // v37-merge: look_at_screen in a background run -> vision text below
+    }
+
+    private volatile byte[] lastShot;
+
+    /** v37-merge: a background run has no live session to show the screenshot to; ask a vision model to describe it instead. */
+    private String describeShot(String res) {
+        byte[] jpg = lastShot;
+        lastShot = null;
+        if (jpg == null) return res;
+        PriyaAccessibilityService a = PriyaAccessibilityService.get();
+        String size = a == null ? "" : " (" + a.screenW() + "x" + a.screenH() + " px)";
+        try {
+            String d = GeminiRest.imageText(ctx, jpg, "Ye Android phone ka screenshot hai" + size + ". Background kaam: " + GeminiRest.clip(task, 400)
+                    + "\nScreen ko ek agent ke liye bayan karo (chhota, saaf): kaunsa app/screen, koi popup/dialog, loading/error, aur har tap-layak cheez "
+                    + "(button, icon, text field, image/thumbnail, tab) uske label/rang/shape ke saath aur uski jagah x,y 0-1 fraction mein (x left se, y upar se). "
+                    + "Generated images dikh rahi hon to kitni aur kahan, aur Download/Save button kahan hai. Andaza mat lagao; jo saaf na dikhe wo likho.");
+            if (d == null || d.trim().isEmpty()) return "Screenshot liya par vision se jawab nahi aaya. read_screen use karo.";
+            return "SCREENSHOT (vision model ne dekha)" + size + ":\n" + d.trim()
+                    + "\nTap ke liye tap_at mein wahi x,y fraction do, phir read_screen/look_at_screen se result check karo.";
+        } catch (Exception e) {
+            return "Screenshot liya par vision fail (" + GeminiRest.clip(String.valueOf(e.getMessage()), 120) + "). read_screen use karo.";
+        }
     }
 
     /** v37-agent: called between tool calls by a planned run (AgentLoop): blocks while paused, non-null = abort this step. */
@@ -339,6 +363,7 @@ final class HeadlessAgent {
                     res = AgentRunner.tool(ctx, sched, job, name, args);
                 } else if (res == null) {
                     res = exec.run(name, args);
+                    if (name.equals("look_at_screen")) res = describeShot(res); // v37-merge
                     if ((name.equals("whatsapp_chat") || name.equals("email_compose")) && (res.startsWith("VERIFIED") || res.startsWith("PARTIAL"))) recipientOpened = true;
                     if (name.equals("open_app") || name.equals("open_link")) recipientOpened = false;
                 }
