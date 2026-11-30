@@ -126,6 +126,7 @@ final class ProgressText {
             case "generate_image": return "image bana rahi hoon";
             case "text_to_speech": return "voiceover bana rahi hoon";
             case "make_faceless_video": return "video banana shuru kar rahi hoon";
+            case "video_edit_job": return a.get("reply").isEmpty() ? "video edit ka kaam shuru kar rahi hoon" : "aapka jawab video job ko de rahi hoon";
             case "list_recent_audio": return "audio files dhoondh rahi hoon";
             case "find_best_tool": return "is kaam ke liye sahi AI tool chun rahi hoon";
             case "task_plan": return "plan bana rahi hoon";
@@ -199,6 +200,7 @@ final class ProgressText {
             case "generate_image": return "image ban gayi";
             case "text_to_speech": return "voiceover ban gaya";
             case "make_faceless_video": return "video ka kaam shuru ho gaya";
+            case "video_edit_job": return a.get("reply").isEmpty() ? "video edit ka kaam peeche shuru ho gaya" : "aapka jawab video job ko de diya";
             case "list_recent_audio": return "audio files mil gayi";
             case "find_best_tool": return "sahi tool chun liya";
             case "task_plan": return "plan bana liya";

@@ -39,6 +39,30 @@ public final class SkillStore {
         seedV3();
         seedV4();
         seedV5(c);
+        seedV6();   // v37-video
+    }
+
+    /** v37-video: built-in "Pro Video Editor" skill (Sachin's editing playbook, condensed) — added only if missing, editable. */
+    private void seedV6() {
+        File marker = new File(dir, ".seeded_v6");
+        if (marker.exists()) return;
+        if (!new File(dir, idFor("Pro Video Editor") + ".skill").exists()) {
+            save("Pro Video Editor",
+                    "Sachin ki recording se professional faceless video: audio samajhna, research, edit plan, AI images (app), CapCut edit + captions, verify. Tool: video_edit_job.",
+                    "Sachin ka editing playbook (video_edit_job isi ko follow karta hai; yahan badlo to agla video waisa banega):\n"
+                            + "PACING: har 3-7 sec mein visual badlo (koi scene 10 sec se lamba nahi). Pehla scene = HOOK: sabse strong line aur sabse strong image. Ek hi visual style poore video mein.\n"
+                            + "VISUALS: har image usi pal bole gaye shabdon se match kare. Faceless: chehre nahi (silhouette, haath, peeche se theek). Image mein text/logo/watermark nahi. Still image par halka Ken Burns zoom.\n"
+                            + "CAPTIONS (zaroori, optional nahi): wahi shabd jo bole ja rahe hain, us hi pal; 2-5 shabd ke phrase, max 2 line, lower third safe area, mota font (Hindi: Noto Sans Devanagari), safed text + kaala outline, ek key word accent rang (peela/lime). Spelling, naam, number sahi. Ek pop-up ek hi baar.\n"
+                            + "TRANSITIONS: default seedha cut; zoom/whoosh sirf section badalne par; reveal par max ek flash. Har cut par transition nahi.\n"
+                            + "AUDIO: Sachin ki awaaz pehle; 'audio mat chhedo' kahe to koi cut/music/SFX nahi. Music ho to awaaz ke neeche dheema (ducked). SFX sirf visual event par.\n"
+                            + "FORMAT: Reels/Shorts 9:16 1080x1920, YouTube 16:9 1920x1080. Export 1080p.\n"
+                            + "PROCESS: brief (max 2 sawaal) > audio poora samjho (transcript, hook, sections) > research > plan.md (har scene: time, spoken words, visual, image prompt, caption, transition) > images > edit > QC.\n"
+                            + "QC: duration = audio; kaala/ruka frame nahi; captions shuru/beech/aakhir mein sync; text safe area mein; aakhir ki awaaz sunai de. Sirf verified file par 'ho gaya'.\n"
+                            + "LAMBA VIDEO: pehle 30-60 sec ka sample dikhao, Sachin ki haan ke baad poora. Version v01, v02 — purani file kabhi delete nahi.\n"
+                            + "AAM ORDERS: 'impactful bana do' = mote captions + key lines par punch-in + reveal par SFX; 'smooth transition' = clean cut + chhota audio crossfade; 'gap hatao' = dead pauses chhote (sirf jab cutting allowed ho).\n"
+                            + "SAFETY: koi paid stock / Pro plan / subscription nahi (sirf free assets); kuch delete nahi; kahin post/share nahi.");
+        }
+        try { marker.createNewFile(); } catch (Exception ignored) { }
     }
 
     /** v33: built-in, editable AI Tools Guide (manager mode catalog) seeded from assets — only if missing. */

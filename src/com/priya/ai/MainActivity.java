@@ -80,12 +80,13 @@ public class MainActivity extends Activity implements ThemeView.Listener {
     private void askStartupPermissions() {
         try {
             android.content.SharedPreferences sp = getSharedPreferences("priya_boot", MODE_PRIVATE);
-            if (sp.getBoolean("asked_v29", false)) return;
-            sp.edit().putBoolean("asked_v29", true).apply();
+            if (sp.getBoolean("asked_v37v", false)) return;   // v37-video: asks again once so images/video are added
+            sp.edit().putBoolean("asked_v29", true).putBoolean("asked_v37v", true).apply();
             ArrayList<String> need = new ArrayList<>();
-            String audio = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO"
-                    : Manifest.permission.READ_EXTERNAL_STORAGE;
-            if (checkSelfPermission(audio) != PackageManager.PERMISSION_GRANTED) need.add(audio);
+            String[] media = Build.VERSION.SDK_INT >= 33   // v37-video: audio + images + video (video pipeline)
+                    ? new String[]{"android.permission.READ_MEDIA_AUDIO", "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"}
+                    : new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
+            for (String m : media) if (checkSelfPermission(m) != PackageManager.PERMISSION_GRANTED) need.add(m);
             if (Build.VERSION.SDK_INT >= 33
                     && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
                 need.add("android.permission.POST_NOTIFICATIONS");
