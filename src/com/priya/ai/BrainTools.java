@@ -26,7 +26,8 @@ final class BrainTools {
     /** Tools that only read/think (no phone action): allowed without a fresh owner order. */
     static final Set<String> READ_ONLY = new HashSet<>(Arrays.asList(
             "web_fetch", "research", "generate_text", "job_status", "list_schedules", "list_recent_audio", "find_best_tool",
-            "deep_think", "cancel_background", "list_agents", "agent_report", "agent_approvals"));
+            "deep_think", "cancel_background", "list_agents", "agent_report", "agent_approvals",
+            "task_status", "pause_task", "cancel_task")); // v37-agent: instant status / stop tools
 
     // ------------------------------------------------------------------ declaration helpers (Live API schema, upper-case types)
 
@@ -115,7 +116,8 @@ final class BrainTools {
                         .put("scopes", new JSONObject().put("type", "ARRAY").put("items",
                                 new JSONObject().put("type", "STRING").put("enum", new JSONArray().put("phone").put("content").put("messages").put("coding")))
                                 .put("description", "Allowed tool groups: phone (open apps, tap, type, read screen - the screen is shared, so do not use phone tools yourself meanwhile), content (images, voiceover, faceless video), messages (WhatsApp/email ONLY to recipients), coding (Termux). Research, writing, notes are always allowed."))
-                        .put("recipients", str("Only for 'messages': exact names / numbers / emails the owner named")),
+                        .put("recipients", str("Only for 'messages': exact names / numbers / emails the owner named"))
+                        .put("mode", enumStr("v37-agent: auto (default) = plan first for multi-step / creative / coding / research jobs, direct one-shot for simple ones; plan = always think + written plan + step-by-step verify; direct = old one-shot worker", "auto", "plan", "direct")),
                 "task"));
         a.put(fn("cancel_background", "Stop a background job right now (owner said stop / ruko / cancel). Empty job_id = stop every running background job.",
                 new JSONObject().put("job_id", str("Job id from JOB_STARTED; empty = all"))));
@@ -124,6 +126,7 @@ final class BrainTools {
                         .put("context", str("Optional: what is already known or tried"))
                         .put("search", bool("true = may use Google Search, default false")), "problem"));
         AgentTools.declare(a);
+        AgentLoop.declare(a); // v37-agent
         SelfUpdate.declare(a);
     }
 
@@ -171,6 +174,7 @@ final class BrainTools {
             }
             default:
                 if (AgentTools.NAMES.contains(name)) return AgentTools.run(ctx, name, args);
+                if (AgentLoop.NAMES.contains(name)) return AgentLoop.tool(ctx, name, args); // v37-agent
                 if (SelfUpdate.isSelfTool(name)) return SelfUpdate.run(ctx, name, args);
                 return null;
         }
@@ -191,6 +195,18 @@ final class BrainTools {
                 if (s.equals("messages") && recipients.isEmpty()) { dropped.append("messages (recipient nahi diya) "); continue; }
                 sc.put(s);
                 if (s.equals("phone")) phone = true;
+            }
+        }
+        String title0 = args.optString("title", "").trim();
+        java.util.List<String> scl = new java.util.ArrayList<>();
+        for (int i = 0; i < sc.length(); i++) scl.add(sc.optString(i));
+        if (TaskPlan.needsPlan(task, scl, args.optString("mode", "auto"))) { // v37-agent: think → plan → act → verify
+            try {
+                JSONObject ps = new JSONObject().put("task", task).put("recipients", recipients).put("scopes", sc).put("live", true);
+                String r = AgentLoop.start(ctx, ps, title0.isEmpty() ? GeminiRest.clip(task.replace('\n', ' '), 48) : title0, phone);
+                return dropped.length() > 0 ? r + " (hataye gaye scopes: " + dropped + ")" : r;
+            } catch (Exception e) {
+                return "FAILED: background kaam shuru nahi hua — " + e.getMessage();
             }
         }
         int running = 0;

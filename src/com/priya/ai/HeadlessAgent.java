@@ -29,7 +29,8 @@ final class HeadlessAgent {
             "open_app", "list_apps", "read_screen", "click_on_screen", "tap_at", "swipe", "scroll_until", "wait_for_text",
             "dismiss_popup", "type_text", "phone_control", "youtube_play", "open_link", "web_search", "set_alarm"));
     static final Set<String> CONTENT = new HashSet<>(Arrays.asList(
-            "generate_image", "text_to_speech", "make_faceless_video", "list_recent_audio"));
+            "generate_image", "text_to_speech", "make_faceless_video", "list_recent_audio",
+            "video_edit_job")); // v37-agent: planner may call the video pipeline tool when it is declared
     static final Set<String> MESSAGES = new HashSet<>(Arrays.asList("whatsapp_chat", "press_send", "email_compose"));
     static final Set<String> CODING = new HashSet<>(Arrays.asList("termux_check", "code_write_file", "code_read_file", "code_run"));
 
@@ -86,6 +87,11 @@ final class HeadlessAgent {
         }
         exec = new ActionExecutor(ctx, new MemoryStore(ctx));
     }
+
+    /** v37-agent: called between tool calls by a planned run (AgentLoop): blocks while paused, non-null = abort this step. */
+    interface StepHook { String between(); }
+    private StepHook hook;
+    HeadlessAgent hook(StepHook h) { hook = h; return this; }
 
     /** Lets the owner cancel this run (job.cancel) and shows the current step in job_status. */
     HeadlessAgent attach(PriyaJobs.Job j) {
@@ -274,8 +280,12 @@ final class HeadlessAgent {
     // ------------------------------------------------------------------ run
 
     String run() throws Exception {
-        long deadline = System.currentTimeMillis() + (live ? 30 : 20) * 60 * 1000L;
-        final int maxTurns = live ? 60 : 40;
+        int maxMin = live ? 30 : 20;
+        int mt = live ? 60 : 40;
+        if (sched.optInt("max_minutes", 0) > 0) maxMin = Math.min(maxMin, sched.optInt("max_minutes", 0)); // v37-agent: one plan step
+        if (sched.optInt("max_turns", 0) > 0) mt = Math.min(mt, sched.optInt("max_turns", 0));
+        long deadline = System.currentTimeMillis() + maxMin * 60 * 1000L;
+        final int maxTurns = mt;
         String system = Brain.headlessPrompt(ctx, sched, allowed);
         String input = (live ? "BACKGROUND TASK (Sachin ne abhi live baat mein order diya hai; wo tumse baat karta rehta hai, tum peeche kaam karo; har step ki chhoti khabar unhe apne aap sunai jaati hai): "
                 : "SCHEDULED TASK (Sachin ne pehle se order diya tha, ab chalana hai): ") + task
@@ -317,6 +327,11 @@ final class HeadlessAgent {
                 if (argObj instanceof JSONObject) args = (JSONObject) argObj;
                 else { try { args = new JSONObject(String.valueOf(argObj)); } catch (Exception e) { args = new JSONObject(); } }
                 if (cancelled()) return "CANCELLED: owner ne roka.\nAb tak:\n" + GeminiRest.clip(trace.toString(), 1200);
+                if (hook != null) { // v37-agent: pause / owner steered the plan
+                    String hs = hook.between();
+                    if (cancelled()) return "CANCELLED: owner ne roka.\nAb tak:\n" + GeminiRest.clip(trace.toString(), 1200);
+                    if (hs != null) return hs + "\nAb tak:\n" + GeminiRest.clip(trace.toString(), 1200);
+                }
                 if (job != null) PriyaJobs.stage(job, "step " + (turn + 1) + ": " + name);
                 announce(name, args);
                 String res = guard(name, args);
@@ -339,7 +354,7 @@ final class HeadlessAgent {
                 return text.isEmpty() ? "FAILED: model ne koi report nahi di.\nSteps:\n" + trace : text;
             }
             if (System.currentTimeMillis() > deadline) {
-                return "FAILED: " + (live ? 30 : 20) + " minute ki limit poori — task adhoora raha.\nAb tak:\n" + GeminiRest.clip(trace.toString(), 1200);
+                return "FAILED: " + maxMin + " minute ki limit poori — task adhoora raha.\nAb tak:\n" + GeminiRest.clip(trace.toString(), 1200);
             }
             JSONObject b = new JSONObject().put("model", model).put("system_instruction", system)
                     .put("tools", tools(withSearch)).put("previous_interaction_id", r.optString("id")).put("input", results);
