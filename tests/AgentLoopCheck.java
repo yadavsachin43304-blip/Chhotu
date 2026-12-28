@@ -168,8 +168,14 @@ public class AgentLoopCheck {
         // ---------------------------------------------------------------- needsPlan
         List<String> none = TaskPlan.listOf("phone");
         ok("plain open -> direct", !TaskPlan.needsPlan("WhatsApp kholo", none, "auto"), null);
-        ok("multi-step -> plan", TaskPlan.needsPlan("WhatsApp kholo phir Rahul ko hi bhejo", none, "auto"), null);
-        ok("creative -> plan", TaskPlan.needsPlan("Canva mein thumbnail banao", none, null), null);
+        // v38-brain: 1-2 step orders run directly; only 3+ distinct actions get a plan
+        ok("2 steps -> direct", !TaskPlan.needsPlan("WhatsApp kholo phir Rahul ko hi bhejo", none, "auto"), null);
+        ok("creative 1 step -> direct", !TaskPlan.needsPlan("Canva mein thumbnail banao", none, null), null);
+        ok("long single order -> direct", !TaskPlan.needsPlan("YouTube par Arijit Singh ka sabse naya gaana chalao jo pichhle hafte aaya tha kyunki main abhi ghar par padh raha hoon to dheere se bajana please", none, "auto"), null);
+        ok("3 steps -> plan", TaskPlan.needsPlan("Canva kholo, thumbnail banao phir gallery mein save karo", none, "auto"), null);
+        ok("3 steps hindi -> plan", TaskPlan.needsPlan("कैमरा खोलो फिर फोटो लो और Rahul को भेजो", none, "auto"), null);
+        ok("actionCount 2", TaskPlan.actionCount("WhatsApp kholo then message bhejo") == 2, TaskPlan.actionCount("WhatsApp kholo then message bhejo"));
+        ok("actionCount 0", TaskPlan.actionCount("") == 0, null);
         ok("coding scope -> plan", TaskPlan.needsPlan("x", TaskPlan.listOf("coding"), "auto"), null);
         ok("mode direct wins", !TaskPlan.needsPlan("video edit karo phir upload", none, "direct"), null);
         ok("mode plan wins", TaskPlan.needsPlan("torch on", none, "plan"), null);

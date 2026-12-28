@@ -293,20 +293,30 @@ final class TaskPlan {
 
     // ------------------------------------------------------------------ when to plan
 
-    private static final Pattern MULTI = Pattern.compile("(?iu)\\b(phir|fir|uske baad|then|and then|aur phir|baad mein|उसके बाद|फिर)\\b");
-    private static final Pattern HEAVY = Pattern.compile("(?iu)(edit|video|reel|thumbnail|poster|design|banao|bana do|research|report|website|app bana|code|script|"
-            + "voiceover|presentation|leads|audit|compare|seekh|learn|capcut|canva|download|upload|install karke|plan)");
+    // v38-brain: Sachin wants short orders done directly, no over-planning. A plan is made only when the order has
+    // 3+ distinct actions (split on phir/then/aur/and/uske baad/commas...), or the brain chose a coding/content scope,
+    // or mode says so. Keyword "heaviness" and length no longer force a plan.
+    private static final Pattern SPLIT = Pattern.compile("(?iu)(?:\\b(?:aur phir|and then|uske baad|iske baad|baad mein|phir|fir|then|and|aur|after that)\\b|उसके बाद|इसके बाद|फिर|और|[,;\\n]|\\.\\s)");
 
-    /** auto mode: plan only non-trivial orders (a plain "WhatsApp kholo" stays a direct one-shot worker). */
+    /** Number of distinct actions in an order (segments between connectors that have at least 2 letters). */
+    static int actionCount(String task) {
+        if (task == null || task.trim().isEmpty()) return 0;
+        int n = 0;
+        for (String seg : SPLIT.split(task)) {
+            int letters = 0;
+            for (int k = 0; k < seg.length(); k++) if (Character.isLetter(seg.charAt(k))) letters++;
+            if (letters >= 2) n++;
+        }
+        return n;
+    }
+
+    /** auto mode: plan only orders with 3+ distinct actions; 1-2 step orders run directly as a one-shot worker. */
     static boolean needsPlan(String task, List<String> scopes, String mode) {
         String m = mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT);
         if (m.equals("plan")) return true;
         if (m.equals("direct")) return false;
-        String t = task == null ? "" : task;
         if (scopes != null && (scopes.contains("coding") || scopes.contains("content"))) return true;
-        if (MULTI.matcher(t).find()) return true;
-        if (HEAVY.matcher(t).find()) return true;
-        return t.length() > 160;
+        return actionCount(task) >= 3;
     }
 
     // ------------------------------------------------------------------ text for screen / voice / report
