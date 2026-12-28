@@ -47,6 +47,16 @@ public class GeminiLiveClient {
     }
 
     private final String apiKey;
+    /** v38-brain: true for gemini-3.6 and newer (e.g. gemini-3.6-*, gemini-3.8-live, gemini-4*). */
+    static boolean isAtLeast36(String m) {
+        if (m == null) return false;
+        java.util.regex.Matcher x = java.util.regex.Pattern.compile("gemini-(\\d+)(?:\\.(\\d+))?").matcher(m);
+        if (!x.find()) return false;
+        int maj = Integer.parseInt(x.group(1));
+        int min = x.group(2) == null ? 0 : Integer.parseInt(x.group(2));
+        return maj > 3 || (maj == 3 && min >= 6);
+    }
+
     private final String model;
     private final String voice;
     private final String systemText;
@@ -162,7 +172,8 @@ public class GeminiLiveClient {
             JSONObject gen = new JSONObject();
             gen.put("responseModalities", new JSONArray().put("AUDIO"));
             // Lower temperature = steadier voice/prosody (high values make native audio drift) and more exact command following.
-            gen.put("temperature", 0.6);
+            // v38-brain: gemini-3.6+ Live models reject/ignore temperature; send it only to older models.
+            if (!isAtLeast36(model)) gen.put("temperature", 0.6);
             // ONE pinned female voice in every setup (full, simple fallback, reconnect, resume, test).
             // No languageCode: native-audio Live models pick the language themselves and reject a fixed code.
             String v = (voice == null || voice.isEmpty()) ? Prefs.VOICE : voice;
@@ -299,14 +310,7 @@ public class GeminiLiveClient {
                 new JSONObject().put("expect_text", str("The message/prompt text that should be sent (to check it appears in the chat)"))));
         a.put(fn("read_screen", "Read the current screen: every visible element with [tap]/[input]/[scroll] tags and its centre @x,y in pixels, incl. popups. Use before acting and to verify after.", null));
         a.put(fn("look_at_screen", "Take a screenshot and look at it (image). Use when read_screen is not enough: icons without text, video thumbnails, CapCut timeline/handles, images. Then use tap_at / swipe with 0-1 fractions.", null));
-        a.put(fn("task_plan", "Manager mode: before a big multi-step order, save the plan (goal + ordered steps). Only for a task Sachin explicitly ordered.",
-                new JSONObject().put("goal", str("Sachin's order in one line"))
-                        .put("steps", new JSONObject().put("type", "ARRAY").put("items", new JSONObject().put("type", "STRING"))
-                                .put("description", "Ordered short steps")), "goal", "steps"));
-        a.put(fn("task_progress", "Manager mode: report a step's result after verifying it; returns the next step.",
-                new JSONObject().put("step", integer("Step number (1-based)"))
-                        .put("status", enumStr("Result of this step", "done", "failed", "retrying"))
-                        .put("note", str("Short note: what was verified or what went wrong")), "step", "status"));
+        // v38-brain: old task_plan/task_progress manager tools are no longer declared to Live (short orders run directly).
         a.put(fn("termux_check", "Check that Termux is installed and allows Maya to run code; returns tools available or exact setup steps for Sachin.", null));
         a.put(fn("code_write_file", "Write a complete source file into Maya's coding workspace (~/PriyaCode in Termux). Overwrites the file with the full new content.",
                 new JSONObject().put("path", str("Relative path inside the workspace, e.g. 'calculator/main.py'"))
