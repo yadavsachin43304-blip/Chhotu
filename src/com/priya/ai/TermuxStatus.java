@@ -203,7 +203,7 @@ final class TermuxStatus {
         if (text == null) text = "";
         String low = text.toLowerCase(Locale.ROOT);
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("logged in to github\\.com (?:account|as) ([A-Za-z0-9-]+)").matcher(text);
+                .compile("(?i)logged in to github\\.com (?:account|as) ([A-Za-z0-9-]+)").matcher(text);
         boolean okLine = m.find();
         if (okLine) g.user = m.group(1);
         boolean failed = low.contains("failed to log in") || low.contains("is invalid") || low.contains("token is no longer valid")
@@ -232,10 +232,11 @@ final class TermuxStatus {
     static Problem classifyError(String termuxErrmsg, String exception, boolean timedOut) {
         String e = ((termuxErrmsg == null ? "" : termuxErrmsg) + " " + (exception == null ? "" : exception)).toLowerCase(Locale.ROOT);
         if (e.contains("allow-external-apps")) return Problem.NO_EXTERNAL_APPS;
-        if (e.contains("foregroundservicestartnotallowed") || e.contains("not allowed to start service")
-                || e.contains("backgroundservicestartnotallowed") || e.contains("app is in background")) return Problem.BACKGROUND_BLOCKED;
+        // permission first: Android's real text is "Not allowed to start service ... without permission com.termux.permission.RUN_COMMAND"
         if (e.contains("com.termux.permission.run_command") || e.contains("permission denial") || e.contains("requires permission")
                 || (e.contains("securityexception") && e.contains("permission"))) return Problem.NO_PERMISSION;
+        if (e.contains("foregroundservicestartnotallowed") || e.contains("not allowed to start service")
+                || e.contains("backgroundservicestartnotallowed") || e.contains("app is in background")) return Problem.BACKGROUND_BLOCKED;
         if (e.contains("no such file") || e.contains("not found") && e.contains("/usr/bin")
                 || e.contains("executable") && (e.contains("does not exist") || e.contains("not found"))
                 || e.contains("bootstrap")) return Problem.NOT_OPENED_ONCE;
