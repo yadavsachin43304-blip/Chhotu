@@ -13,6 +13,11 @@ public final class PriyaBus {
      *  fricatives 2800-7000. The 3D head maps them to A / O-U / E-I / M-B-P mouth shapes. */
     public static volatile float band0 = 0f, band1 = 0f, band2 = 0f, band3 = 0f;
     public static volatile boolean userTalking = false;
+    /** v38-lipsync: her voice is audible from the speaker right now (presented frame, not chunk arrival). */
+    public static volatile boolean voiceNow = false;
+    /** v38-lipsync: a talking face should show now (starts ~100 ms before her voice is heard to cover the video
+     *  player's start-up, bridges gaps between words < 300 ms, ends with her voice). */
+    public static volatile boolean lipTalk = false;
     public static volatile String status = "Mic dabao aur Maya se baat karo";
     public static volatile String userText = "";
     public static volatile String priyaText = "";
