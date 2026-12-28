@@ -306,8 +306,7 @@ public final class CallFlow {
         StringBuilder d = new StringBuilder();
         for (char ch : raw.toCharArray()) if (ch >= '0' && ch <= '9') d.append(ch);
         String s = d.toString();
-        if (s.length() > 10) s = s.substring(s.length() - 10);
-        else if (s.length() == 11 && s.startsWith("0")) s = s.substring(1);
+        if (s.length() > 10) s = s.substring(s.length() - 10); // +91 / 0 / 091 prefixes all drop off
         return s;
     }
 
