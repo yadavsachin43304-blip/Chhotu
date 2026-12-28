@@ -29,15 +29,15 @@ final class TermuxBridge {
     static final String ROOT = HOME + "/PriyaCode";
     static final String EXTRA_ID = "priya_exec_id";
 
+    // v38-termux: one-paste setup (maya-setup.sh) + the in-app Termux connect screen replace the 6 manual steps.
     static final String SETUP_HELP =
             "TERMUX SETUP CHAHIYE. Sachin ko Hindi mein ye steps saaf-saaf batao (ek-ek karke):\n"
-            + "1) Termux F-Droid se install karo (Play Store wala purana hai, mat lena): f-droid.org/packages/com.termux — chaho to open_link se khol do.\n"
-            + "2) Termux kholo aur ye command chalao:  mkdir -p ~/.termux && echo \"allow-external-apps=true\" >> ~/.termux/termux.properties && termux-reload-settings\n"
-            + "3) Phir:  termux-setup-storage   (popup aaye to Allow)\n"
-            + "4) Phir:  pkg update -y && pkg install -y python nodejs git clang\n"
-            + "5) Maya app > Menu > Permissions > 'Termux commands' par Allow dabao.\n"
-            + "6) Phone Settings > Apps > Termux > Battery > Unrestricted (taaki background mein command chal sake).\n"
-            + "Ye ho jaye to bolna 'ho gaya', main termux_check karke code chalana shuru karungi.";
+            + "1) Termux F-Droid se install karo (Play Store wala purana hai, mat lena): f-droid.org/packages/com.termux — chaho to open_link se khol do. Install ke baad Termux ek baar kholo.\n"
+            + "2) Maya app > Menu > Termux connect kholo: wahan 'Command copy karo' dabao, Termux mein paste karke Enter (ye ek command sab kar deti hai: storage, packages, allow-external-apps):\n"
+            + "   " + TermuxStatus.SETUP_CMD + "\n"
+            + "3) Termux connect screen par 'Permission do' (Termux commands) aur Termux ki Battery = Unrestricted.\n"
+            + "4) 'Test ping' dabao — MAYA_PING aaye to sab ready. GitHub ke liye usi screen par 'GitHub login'.\n"
+            + "Ye ho jaye to bolna 'ho gaya', main termux_check karke kaam shuru karungi.";
 
     static final class Result {
         boolean ok;          // Termux ran it and returned
@@ -121,14 +121,20 @@ final class TermuxBridge {
                 if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
                 else c.startService(i);
             } catch (SecurityException se) {
-                res.setupProblem = "Termux ne command lene se mana kiya (" + se.getMessage() + ").\n" + SETUP_HELP;
+                // v38-termux: say the exact fix (permission vs. background start) instead of the generic list
+                TermuxStatus.Problem pr = TermuxStatus.classifyError(null, "SecurityException " + se.getMessage(), false);
+                res.setupProblem = "Termux ne command lene se mana kiya (" + se.getMessage() + ").\n"
+                        + TermuxStatus.fix(pr == TermuxStatus.Problem.OTHER ? TermuxStatus.Problem.NO_PERMISSION : pr) + "\n" + SETUP_HELP;
                 return res;
             } catch (Exception e) {
                 try {
                     c.startService(i);
                 } catch (Exception e2) {
+                    TermuxStatus.Problem pr = TermuxStatus.classifyError(null, e.getClass().getSimpleName() + " " + e.getMessage()
+                            + " " + e2.getClass().getSimpleName() + " " + e2.getMessage(), false);
                     res.setupProblem = "Termux start nahi hua (" + e2.getClass().getSimpleName() + "). "
-                            + "Ek baar Termux app khud kholo, phir dobara try karo.\n" + SETUP_HELP;
+                            + (pr == TermuxStatus.Problem.OTHER ? "Ek baar Termux app khud kholo, phir dobara try karo." : TermuxStatus.fix(pr))
+                            + "\n" + SETUP_HELP;
                     return res;
                 }
             }
@@ -137,8 +143,7 @@ final class TermuxBridge {
             Bundle b = RESULTS.remove(id);
             if (!got || b == null) {
                 res.timedOut = true;
-                res.err = "Termux se " + waitSec + " sec mein jawab nahi aaya. Agar ye pehli baar hai to shayad "
-                        + "allow-external-apps on nahi hai ya Termux battery-restricted hai.";
+                res.err = "Termux se " + waitSec + " sec mein jawab nahi aaya. " + TermuxStatus.fix(TermuxStatus.Problem.TIMEOUT); // v38-termux
                 return res;
             }
             res.ok = true;
@@ -149,16 +154,63 @@ final class TermuxBridge {
             String errmsg = nz(b.getString("errmsg"));
             if (errCode > 0 || (!errmsg.isEmpty() && res.exitCode == -1)) {
                 res.err = errmsg;
+                // v38-termux: allow-external-apps off, permission, bash missing (Termux never opened) = setup problem with its fix
+                TermuxStatus.Problem pr = TermuxStatus.classifyError(errmsg, null, false);
                 String low = errmsg.toLowerCase(java.util.Locale.ROOT);
-                if (low.contains("allow-external-apps") || low.contains("permission")) {
+                if (pr == TermuxStatus.Problem.NO_EXTERNAL_APPS || pr == TermuxStatus.Problem.NO_PERMISSION
+                        || pr == TermuxStatus.Problem.NOT_OPENED_ONCE || low.contains("permission")) {
                     res.ok = false;
-                    res.setupProblem = "Termux ne bola: " + clip(errmsg, 300) + "\n" + SETUP_HELP;
+                    res.setupProblem = "Termux ne bola: " + clip(errmsg, 300) + "\n"
+                            + TermuxStatus.fix(pr == TermuxStatus.Problem.OTHER ? TermuxStatus.Problem.NO_PERMISSION : pr) + "\n" + SETUP_HELP;
                 }
             }
             return res;
         } finally {
             WAITS.remove(id);
         }
+    }
+
+    /**
+     * v38-termux: runs `bash -c script` in a NEW, VISIBLE Termux terminal session (for things Sachin must see or type
+     * into, e.g. the GitHub device-code login) and brings Termux to the front. Does not wait for the result.
+     * Returns null when Termux took the command, else the problem + fix.
+     */
+    static String session(Context c, String script, String[] args, String label) {
+        if (!installed(c)) return TermuxStatus.fix(TermuxStatus.Problem.NOT_INSTALLED);
+        if (!permitted(c)) return TermuxStatus.fix(TermuxStatus.Problem.NO_PERMISSION);
+        String[] full = new String[3 + (args == null ? 0 : args.length)];
+        full[0] = "-c";
+        full[1] = script;
+        full[2] = "maya";
+        if (args != null) System.arraycopy(args, 0, full, 3, args.length);
+        Intent i = new Intent();
+        i.setClassName(PKG, "com.termux.app.RunCommandService");
+        i.setAction("com.termux.RUN_COMMAND");
+        i.putExtra("com.termux.RUN_COMMAND_PATH", BASH);
+        i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", full);
+        i.putExtra("com.termux.RUN_COMMAND_WORKDIR", HOME);
+        i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+        i.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0"); // new session, switch to it, open the terminal
+        i.putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", label == null ? "Maya AI" : label);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+            else c.startService(i);
+        } catch (Exception e) {
+            TermuxStatus.Problem pr = TermuxStatus.classifyError(null, e.getClass().getSimpleName() + " " + e.getMessage(), false);
+            return "Termux ne command nahi li (" + e.getClass().getSimpleName() + "). "
+                    + TermuxStatus.fix(pr == TermuxStatus.Problem.OTHER ? TermuxStatus.Problem.BACKGROUND_BLOCKED : pr);
+        }
+        // Termux opens its terminal itself only when it may draw over other apps (Android 10+); open it from here too.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                Intent open = c.getPackageManager().getLaunchIntentForPackage(PKG);
+                if (open != null) {
+                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    c.startActivity(open);
+                }
+            } catch (Exception ignored) { }
+        }, 700);
+        return null;
     }
 
     private static String nz(String s) { return s == null ? "" : s; }
