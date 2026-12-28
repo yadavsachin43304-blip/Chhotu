@@ -34,6 +34,7 @@ public class PriyaAccessibilityService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        ScreenGuard.init(this); // v38-visible: learn keyboards / launchers for the visible-screen guard
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
@@ -41,6 +42,15 @@ public class PriyaAccessibilityService extends AccessibilityService {
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getPackageName() != null) {
             currentPackage = e.getPackageName().toString();
         }
+        try { ScreenGuard.onEvent(e); } catch (Throwable ignored) { } // v38-visible: pause when Sachin touches / switches apps
+    }
+
+    /** v38-visible: refusal text when Maya may not act on this node now (paused / not the visible task app), else null. */
+    private String guard(AccessibilityNodeInfo n) {
+        CharSequence pk = n == null ? null : n.getPackageName();
+        if (ScreenGuard.mayAct(this, pk == null ? null : pk.toString())) { ScreenGuard.mayaAction(); return null; }
+        String r = ScreenGuard.takeRefusal();
+        return r == null ? "BLOCKED" : r;
     }
 
     @Override public void onInterrupt() { }
@@ -62,6 +72,11 @@ public class PriyaAccessibilityService extends AccessibilityService {
         final CountDownLatch latch = new CountDownLatch(1);
         final boolean[] ok = {false};
         boolean sent;
+        // v38-visible: only on the visible task app, never while Sachin has taken over (reason via ScreenGuard.takeRefusal)
+        if (!ScreenGuard.mayAct(this, null)) return false;
+        long durMs = 0;
+        try { for (int i = 0; i < g.getStrokeCount(); i++) { GestureDescription.StrokeDescription sd = g.getStroke(i); durMs = Math.max(durMs, sd.getStartTime() + sd.getDuration()); } } catch (Throwable ignored) { }
+        ScreenGuard.gestureStart(durMs);
         boolean lifted = TaskPanel.beforeGesture(g); // v37-agent: Maya's tap passes through the task panel's Stop pill
         long liftMs = 0;
         try {
@@ -79,6 +94,7 @@ public class PriyaAccessibilityService extends AccessibilityService {
             liftMs = 150;
             return ok[0];
         } finally {
+            ScreenGuard.gestureEnd(); // v38-visible
             if (lifted) TaskPanel.afterGesture(liftMs);
         }
     }
@@ -209,6 +225,8 @@ public class PriyaAccessibilityService extends AccessibilityService {
         if (target == null && root != null) target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (target == null) for (AccessibilityNodeInfo r : roots()) { target = findEditable(r); if (target != null) break; }
         if (target == null) return "NO_FIELD";
+        String blocked = guard(target); // v38-visible
+        if (blocked != null) return blocked;
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         Bundle args = new Bundle();
@@ -518,6 +536,8 @@ public class PriyaAccessibilityService extends AccessibilityService {
         if (best == null) {
             return "NO_SEND_BUTTON: Send button nahi mila. look_at_screen karke send arrow ki jagah tap_at karo, phir press_send dobara (ya read_screen se check).";
         }
+        String blocked = guard(best); // v38-visible
+        if (blocked != null) return "NOT_SENT: " + blocked;
         Rect b = bounds(best);
         AccessibilityNodeInfo click = clickableAncestor(best);
         boolean tapped = click != null && click.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -647,6 +667,8 @@ public class PriyaAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo hit = all.get(index);
         String bad = checkTarget(hit);
         if (bad != null) return bad;
+        String blocked = guard(hit); // v38-visible
+        if (blocked != null) return blocked;
         Rect r = bounds(hit);
         String where = " @" + r.centerX() + "," + r.centerY() + " (" + all.size() + " match)";
         if (!forceGesture) {
@@ -741,6 +763,7 @@ public class PriyaAccessibilityService extends AccessibilityService {
                 if (l.length() > 24) continue;
                 if (!(l.equals(d) || (d.length() >= 5 && l.startsWith(d)))) continue;
                 if (checkTarget(n) != null) continue;
+                if (guard(n) != null) return null; // v38-visible
                 AccessibilityNodeInfo c = clickableAncestor(n);
                 if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return label(n);
                 Rect r = bounds(n);
