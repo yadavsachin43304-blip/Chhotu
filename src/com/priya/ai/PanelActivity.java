@@ -693,7 +693,7 @@ public class PanelActivity extends Activity {
         cv.addView(Ui.text(this, "Owner ka naam", 13.5f, Ui.TEXT, true), Ui.matchWrap(this, 10));
         final EditText owner = new EditText(this);
         owner.setText(Prefs.ownerName(this));
-        owner.setHint("Vivek");
+        owner.setHint("Sachin");
         owner.setHintTextColor(Ui.SUB);
         owner.setTextColor(Ui.TEXT);
         owner.setSingleLine(true);

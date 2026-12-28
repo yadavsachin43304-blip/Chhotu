@@ -91,8 +91,8 @@ public final class Prefs {
     public static void setVoiceF0(Context c, float v) { sp(c).edit().putFloat("voice_f0", v).apply(); }
     /** Owner's name for the voice lock line ("Main sirf <owner> ki baat sunti hoon"). */
     public static String ownerName(Context c) {
-        String v = sp(c).getString("owner_name", "Vivek");
-        return v == null || v.trim().isEmpty() ? "Vivek" : v.trim();
+        String v = sp(c).getString("owner_name", "Sachin");
+        return v == null || v.trim().isEmpty() ? "Sachin" : v.trim();
     }
     public static void setOwnerName(Context c, String v) { sp(c).edit().putString("owner_name", v == null ? "" : v.trim()).apply(); }
     /** Voice lock strictness: 0 low, 1 medium, 2 high. */
