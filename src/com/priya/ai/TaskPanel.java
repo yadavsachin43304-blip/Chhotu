@@ -44,8 +44,93 @@ final class TaskPanel {
     /** Taps on the pill before this uptime are treated as Maya's own injected gesture, not the owner's. */
     private static volatile long ignoreTapsUntil;
     private static volatile int lifts;
+    // v38-visible: what Maya is doing right now (every tap / type / launch), a pause banner, and background-work lines
+    private static volatile String actionLine = "", noticeLine = "";
+    private static final java.util.Map<String, String> BG = new java.util.LinkedHashMap<>();
+    private static volatile boolean autoShown;
+    private static volatile long actionAt, pillTouchAt = Long.MIN_VALUE / 4;
+    private static volatile int gen;
 
     private TaskPanel() {}
+
+    private static final StopListener STOP_ALL = () -> {
+        AgentLoop al = AgentLoop.current;
+        if (al != null) al.plan.cancel();
+        PriyaJobs.cancel("");
+    };
+
+    /** v38-visible: the step Maya is doing right now (shown in the panel; panel appears for it when none is up). */
+    static void action(String line) {
+        final String l = line == null ? "" : line.trim();
+        actionLine = l;
+        actionAt = android.os.SystemClock.uptimeMillis();
+        MAIN.post(() -> {
+            try {
+                if (text == null && !l.isEmpty()) { autoShown = true; stop = STOP_ALL; create(); }
+                render();
+            } catch (Throwable ignored) { }
+        });
+        if (!l.isEmpty()) MAIN.postDelayed(TaskPanel::autoHideIfIdle, 6000);
+    }
+
+    /** v38-visible: a banner line at the top (pause notice); null/empty removes it. */
+    static void notice(String line) {
+        final String l = line == null ? "" : line.trim();
+        noticeLine = l;
+        MAIN.post(() -> {
+            try {
+                if (text == null && !l.isEmpty()) { autoShown = true; if (stop == null) stop = STOP_ALL; create(); }
+                render();
+                if (l.isEmpty()) autoHideIfIdle();
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    /** v38-visible: announce background-only work (Gemini REST, Termux, render) under a key (job id); null line removes it. */
+    static void bg(String key, String line) {
+        if (key == null) return;
+        synchronized (BG) {
+            if (line == null || line.trim().isEmpty()) BG.remove(key); else BG.put(key, line.trim());
+        }
+        final boolean any = !bgText().isEmpty();
+        MAIN.post(() -> {
+            try {
+                if (text == null && any) { autoShown = true; if (stop == null) stop = STOP_ALL; create(); }
+                render();
+                if (!any) autoHideIfIdle();
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    private static String bgText() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (BG) { for (String v : BG.values()) sb.append(sb.length() == 0 ? "" : "\n").append(v); }
+        return sb.toString();
+    }
+
+    /** Main thread: removes a panel that only came up for actions / notices once nothing is left to show. */
+    private static void autoHideIfIdle() {
+        if (!autoShown || text == null) return;
+        boolean idleAction = actionLine.isEmpty() || android.os.SystemClock.uptimeMillis() - actionAt > 5500;
+        if (idleAction && noticeLine.isEmpty() && bgText().isEmpty() && lastFull.isEmpty() && lastShort.isEmpty()) {
+            actionLine = "";
+            removeNow();
+        }
+    }
+
+    /** v38-visible: true when a touch at (x,y)/time `at` was on the panel's own buttons (not Sachin using an app). */
+    static boolean ownTouch(float x, float y, long at) {
+        if (Math.abs(at - pillTouchAt) < 300) return true;
+        try {
+            LinearLayout p = pill;
+            if (p == null || p.getWidth() == 0 || (x == 0 && y == 0)) return false;
+            int[] loc = new int[2];
+            p.getLocationOnScreen(loc);
+            return x >= loc[0] && x <= loc[0] + p.getWidth() && y >= loc[1] && y <= loc[1] + p.getHeight();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     static boolean collapsed() { return collapsed; }
 
@@ -53,9 +138,11 @@ final class TaskPanel {
     static void show(final String full, final String small, final StopListener onStop) {
         lastFull = full == null ? "" : full;
         lastShort = small == null ? "" : small;
+        gen++;
         MAIN.post(() -> {
             try {
                 stop = onStop;
+                autoShown = false;
                 if (text == null) create();
                 render();
             } catch (Throwable ignored) { }
@@ -70,15 +157,28 @@ final class TaskPanel {
 
     /** Removes the panel after delayMs (0 = now). */
     static void hide(long delayMs) {
+        final int g = gen;
         MAIN.postDelayed(() -> {
-            try {
-                if (wm != null) {
-                    if (text != null) wm.removeView(text);
-                    if (pill != null) wm.removeView(pill);
-                }
-            } catch (Throwable ignored) { }
-            text = null; pill = null; fold = null; wm = null; stop = null; pillLp = null; lifts = 0;
+            if (g != gen) return; // v38-visible: a newer task panel was shown meanwhile — keep it
+            lastFull = ""; lastShort = ""; actionLine = "";
+            if (!noticeLine.isEmpty() || !bgText().isEmpty()) { // background work still running: keep its lines
+                autoShown = true; stop = STOP_ALL;
+                try { render(); } catch (Throwable ignored) { }
+                return;
+            }
+            removeNow();
         }, Math.max(0, delayMs));
+    }
+
+    /** Main thread. */
+    private static void removeNow() {
+        try {
+            if (wm != null) {
+                if (text != null) wm.removeView(text);
+                if (pill != null) wm.removeView(pill);
+            }
+        } catch (Throwable ignored) { }
+        text = null; pill = null; fold = null; wm = null; stop = null; pillLp = null; lifts = 0; autoShown = false;
     }
 
     private static int dp(float v) {
@@ -138,6 +238,12 @@ final class TaskPanel {
             StopListener s = stop;
             if (s != null) { try { s.onStop(); } catch (Throwable ignored) { } }
         });
+        pill.setOnTouchListener((v, ev) -> { // v38-visible: Sachin's own tap on the panel is not "using another app"
+            if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) pillTouchAt = ev.getEventTime();
+            return false;
+        });
+        fold.setOnTouchListener((v, ev) -> { if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) pillTouchAt = ev.getEventTime(); return false; });
+        stopBtn.setOnTouchListener((v, ev) -> { if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) pillTouchAt = ev.getEventTime(); return false; });
         pill.addView(fold);
         pill.addView(stopBtn);
         WindowManager.LayoutParams pl = new WindowManager.LayoutParams(
@@ -228,8 +334,16 @@ final class TaskPanel {
 
     private static void render() {
         if (text == null) return;
-        text.setText(collapsed ? lastShort : lastFull);
-        text.setVisibility(lastFull.isEmpty() && lastShort.isEmpty() ? View.GONE : View.VISIBLE);
+        StringBuilder sb = new StringBuilder(); // v38-visible: notice + plan + current action + background lines
+        if (!noticeLine.isEmpty()) sb.append(noticeLine);
+        String main = collapsed ? lastShort : lastFull;
+        if (!main.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(main);
+        if (!actionLine.isEmpty() && !collapsed) sb.append(sb.length() > 0 ? "\n" : "").append("👆 ").append(actionLine);
+        String b = bgText();
+        if (!b.isEmpty() && !collapsed) sb.append(sb.length() > 0 ? "\n" : "").append(b);
+        else if (!b.isEmpty() && main.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(b.split("\n")[0]);
+        text.setText(sb.toString());
+        text.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
         if (fold != null) fold.setText(collapsed ? "▸" : "▾");
     }
 }
