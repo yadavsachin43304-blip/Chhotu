@@ -129,7 +129,7 @@ public final class CallPersona {
                 String[] l = lines.get(lines.size() - 1);
                 l[1] = (l[1] + t).replaceAll("\\s+", " ");
             } else {
-                lines.add(new String[]{side, t.trim()});
+                lines.add(new String[]{side, t}); // v38-call: no trim here, keeps "Hello " + "OTP" spacing; render() trims
             }
         }
 

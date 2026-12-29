@@ -75,8 +75,9 @@ public class CallFlowCheck {
         fx("takeover", f.onTakeover(t + 5000), STOP, SUM, REST);
         ph("handed", f, CallFlow.Phase.HANDED_OVER);
         fx("takeover twice", f.onTakeover(t + 5100));
-        fx("idle after handover no-op", f.onIdle(t + 6000));
         ok("status line handed", f.statusLine().contains("Maya chup"));
+        fx("idle after handover -> restore", f.onIdle(t + 6000), REST);
+        ph("ended after handover idle", f, CallFlow.Phase.ENDED);
 
         // 6. timeouts
         f = CallFlow.incoming("a", false, false, 0, true, t);
