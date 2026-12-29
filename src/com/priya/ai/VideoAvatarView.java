@@ -385,11 +385,17 @@ public class VideoAvatarView extends FrameLayout {
         @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int hh) {
             surface = new Surface(st);
             if (pending != null) { Runnable r = pending; pending = null; r.run(); }
+            else if (this == talkL && resumed) startTalkLoop();   // v38-lipsync: surface back -> restart the loop
         }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int hh) { }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
             release();
             if (surface != null) { surface.release(); surface = null; }
+            if (this == talkL) {                               // v38-lipsync: no surface = no talk frames; fall back
+                talkReady = false;
+                talkAlpha = 0f;
+                mode = -1;
+            }
             return true;
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture st) { }
