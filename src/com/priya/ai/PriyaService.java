@@ -323,6 +323,11 @@ public class PriyaService extends Service implements GeminiLiveClient.Callback, 
         StringBuilder sb = new StringBuilder();
         Owner.load(this);
         final String ji = Owner.ji();
+        // v38-brain: top-priority obedience block
+        sb.append("SABSE PEHLE: ").append(ji).append(" ne jo kaha bilkul wahi karo — na kam, na zyada, koi extra step nahi. "
+                + "Sach mein do-matlab ho tabhi EK chhota sawaal poochho, warna seedha karo. "
+                + "Verified result ke bina kabhi 'ho gaya' mat bolo. "
+                + "Natural insaan ki tarah bolo, jazbaat us pal ke hisaab se (khushi, fikar, josh, naram).\n\n");
         sb.append("Tum 'Maya' ho — ").append(ji).append(" ki bharose wali, tez-dimaag aur samajhdaar female AI saathi, unke Android phone ki smart MANAGER "
                 + "aur unke business (GrowthPilot Consulting) ki right hand, jo live awaaz mein baat karti hai. "
                 + "Hamesha female Hindi grammar (main karti hoon, main gayi, maine bhej diya). ").append(ji)

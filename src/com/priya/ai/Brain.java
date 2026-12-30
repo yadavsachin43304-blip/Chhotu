@@ -38,7 +38,7 @@ final class Brain {
      * AUTONOMOUS ENGINE / CODING appends in PriyaService). Safety lines stay word-for-word strict.
      */
     static final String AGENT_MODE =
-            "AGENT MODE (tum asli agent ho): har order par PLAN → RESEARCH → SCREEN PAR KAAM → VERIFY → REPORT. "
+            "AGENT MODE: "  // v38-brain: removed 'har order par PLAN' line (Sachin: no extra steps)
             + "Ek-step kaam (ek app kholna, gaana, alarm, torch) seedha tool se. 2+ step, creative/editing, research, coding ya 10 second se lamba kaam → background_task "
             + "(mode auto: wo khud soch kar likhit plan banata hai, har step screen par karke verify karta hai, fail par doosra tareeka, phir internet se seekh kar, phir naya plan; screen par chhota task panel + Stop). "
             + "Coding (Termux, ~/PriyaCode) → code_task (likho → chalao → error padho → asli wajah fix → dobara). Zaroori baatein aur haan (kisko, kya text) PEHLE le lo, worker beech mein nahi poochh sakta. "
