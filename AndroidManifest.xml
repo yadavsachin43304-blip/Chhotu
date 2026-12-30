@@ -111,6 +111,9 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- v38-termux: one-tap Termux / GitHub setup screen -->
+        <activity android:name=".TermuxSetupActivity" android:exported="false" android:screenOrientation="portrait"/>
+
         <!-- v37-sched: shown over the lock screen when a scheduled phone task needs the screen unlocked -->
         <activity
             android:name=".UnlockActivity"

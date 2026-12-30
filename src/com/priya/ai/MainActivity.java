@@ -468,6 +468,7 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         list.addView(menuItem("🔐", "Permissions", "Mic, Accessibility, Overlay, Contacts, Calls…", v -> openPanel("permissions")));
         list.addView(menuItem("🔑", "API (Gemini)", "API key aur model save karo", v -> openPanel("api")));
         list.addView(menuItem("🧩", "Skills", "Maya ke skills dekho, naya skill banao", v -> openPanel("skills")));
+        list.addView(menuItem("🖥️", "Termux / GitHub setup", "Termux aur GitHub ek tap mein jodo", v -> openTermuxSetup())); // v38-termux
         list.addView(menuItem("🔧", "Self-upgrade", "Maya khud ko update kare (Termux se)", v -> openPanel("selfup")));
         list.addView(menuItem("🤖", "AI Agents", "Apne AI agents: banao, ON/OFF, abhi chalao, table, history", v -> openAgents()));
         list.addView(menuItem("⏰", "Schedules", "Scheduled kaam: pause / resume / abhi chalao", v -> openBrain("schedules")));
@@ -484,6 +485,16 @@ public class MainActivity extends Activity implements ThemeView.Listener {
         closeDrawer();
         try {
             startActivity(new Intent(this, AgentsActivity.class));
+        } catch (Exception e) {
+            Toast.makeText(this, "Screen nahi khula: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // v38-termux
+    private void openTermuxSetup() {
+        closeDrawer();
+        try {
+            startActivity(new Intent(this, TermuxSetupActivity.class));
         } catch (Exception e) {
             Toast.makeText(this, "Screen nahi khula: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
