@@ -302,6 +302,7 @@ public class AudioEngine {
         framesWritten = 0;
         headBase = 0;
         lvlR = lvlW = 0;
+        lip.reset(); // v38-lipsync
         cushionMs = CUSHION_START_MS;
         couple = 0.8f;
         flushReq++;
@@ -324,6 +325,7 @@ public class AudioEngine {
         try { if (agc != null) agc.release(); } catch (Exception ignored) { }
         try { if (track != null) { track.stop(); track.release(); } } catch (Exception ignored) { }
         rec = null; track = null; aec = null; ns = null; agc = null;
+        PriyaBus.lipTalk = false; PriyaBus.voiceNow = false; // v38-lipsync
         setCommMode(false);
     }
 
@@ -426,7 +428,44 @@ public class AudioEngine {
     private int lvlW = 0, lvlR = 0;
 
     private long head(AudioTrack t) {
-        try { return (t.getPlaybackHeadPosition() & 0xFFFFFFFFL) - headBase; } catch (Throwable e) { return framesWritten; }
+        try {
+            long raw = t.getPlaybackHeadPosition() & 0xFFFFFFFFL;
+            // v38-lipsync: some devices apply flush() late and report the old position once; when the position
+            // then resets, a stale base would freeze the playhead at 0 (no lip levels until it caught up)
+            if (raw < headBase) headBase = 0;
+            return raw - headBase;
+        } catch (Throwable e) { return framesWritten; }
+    }
+
+    // v38-lipsync: mouth state at the frame the speaker PRESENTS now (head minus measured output latency)
+    private final LipSync lip = new LipSync();
+    private final LipSync.Latency outLat = new LipSync.Latency(OUT_RATE);
+    private final android.media.AudioTimestamp ats = new android.media.AudioTimestamp();
+    private long lastTsMs = 0;
+    /** Video face: start this early (player start-up), bridge gaps between words shorter than this. */
+    private static final int LIP_LEAD_MS = 100, LIP_BRIDGE_MS = 300, LIP_HOLD_MS = 0;
+
+    /** Output latency in ms used for lip-sync (for the debug line). */
+    public int lipLatencyMs() { return (int) (outLat.frames / FPMS); }
+
+    private void publishLip(AudioTrack t, long now, long h, long pend) {
+        if (pend > FPMS * 40 && now - lastTsMs >= 100) {
+            lastTsMs = now;
+            try {
+                if (t.getTimestamp(ats)) {
+                    long raw = (t.getPlaybackHeadPosition() & 0xFFFFFFFFL);
+                    outLat.sample(raw, ats.framePosition, ats.nanoTime, System.nanoTime(), OUT_RATE);
+                }
+            } catch (Throwable ignored) { }
+        }
+        long p = Math.max(0, h - outLat.frames);
+        lip.at(p);
+        PriyaBus.outLevel = lip.level;
+        PriyaBus.mouthWide = lip.wide;
+        PriyaBus.mouthRound = lip.round;
+        PriyaBus.band0 = lip.b0; PriyaBus.band1 = lip.b1; PriyaBus.band2 = lip.b2; PriyaBus.band3 = lip.b3;
+        PriyaBus.voiceNow = lip.voiced;
+        PriyaBus.lipTalk = lip.talk(p, (long) LIP_LEAD_MS * FPMS, (long) LIP_BRIDGE_MS * FPMS, (long) LIP_HOLD_MS * FPMS);
     }
 
     /** Frames written but not yet played. */
@@ -443,15 +482,10 @@ public class AudioEngine {
         if (lv >= 0f) {
             outRms = Math.max(lv, outRms * 0.97f); // slow decay: echo between her words never looks like a barge-in
             outInst = lv; outInstMs = now; // v37-duplex: un-held level for the time-aligned echo reference
-            PriyaBus.outLevel = Math.min(1f, lv / 7000f);
-            int k = (lvlR - 1) % RING;
-            PriyaBus.mouthWide = lvlWide[k];
-            PriyaBus.mouthRound = lvlRound[k];
-            PriyaBus.band0 = lvlBand[k * 4]; PriyaBus.band1 = lvlBand[k * 4 + 1];
-            PriyaBus.band2 = lvlBand[k * 4 + 2]; PriyaBus.band3 = lvlBand[k * 4 + 3];
         }
         long pend = pendingFrames(t);
         if (pend > 0) speakEnd = Math.max(speakEnd, now + pend / FPMS);
+        publishLip(t, now, h, pend); // v38-lipsync: faces follow what is HEARD (not the head, not chunk arrival)
     }
 
     private void doFlush(AudioTrack t, boolean audible) {
@@ -467,6 +501,8 @@ public class AudioEngine {
             t.play();
         } catch (Throwable ignored) { }
         lvlR = lvlW;
+        lip.reset(); // v38-lipsync
+        PriyaBus.lipTalk = false; PriyaBus.voiceNow = false;
         outRms = 0f;
         outInst = 0f;
         PriyaBus.outLevel = 0f;
@@ -516,6 +552,7 @@ public class AudioEngine {
             lvlRound[lvlW % RING] = round;
             vbands.process(b, off, n);   // band shares for the 3D head's visemes
             System.arraycopy(vbands.share, 0, lvlBand, (lvlW % RING) * 4, 4);
+            lip.add(framesWritten, n / 2, sliceRms, wide, round, vbands.share); // v38-lipsync
             lvlW++;
             if (lvlW - lvlR > RING) lvlR = lvlW - RING;
             int w = t.write(b, off, n); // blocking; at most ~one slice of waiting
@@ -557,10 +594,8 @@ public class AudioEngine {
                     started = false;
                     lastAudioEnd = SystemClock.elapsedRealtime();
                     drainedWhileGen = generating;
-                    PriyaBus.outLevel = 0f;
-                    PriyaBus.mouthWide = 0f;
-                    PriyaBus.mouthRound = 0f;
-                    clearBands();
+                    // v38-lipsync: no zeroing here: the last ~latency ms are still coming out of the speaker;
+                    // publishLip() closes the mouth when the presented frame passes her last sample
                     try { trackUnderruns = t.getUnderrunCount(); } catch (Throwable ignored) { }
                 }
                 continue;
