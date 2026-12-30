@@ -86,9 +86,28 @@ public class ActionExecutor {
         this.skills = new SkillStore(this.ctx);
     }
 
+    // v38-visible: screen-guard gate. Before any tap / type / swipe style action, ask ScreenGuard (canAct) whether
+    // Maya may touch the screen right now; if refused, do nothing and report it. Read-only tools are not gated.
+    static final String SCREEN_BUSY = "FAILED: screen par user ka kaam chal raha hai, task paused";
+    private static final java.util.Set<String> SCREEN_ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "click_on_screen", "type_text", "press_send", "tap_at", "swipe", "scroll_until", "dismiss_popup"));
+
+    static boolean isScreenAct(String tool) { return tool != null && SCREEN_ACTS.contains(tool); }
+
+    private static String screenGuardGate(String tool) {
+        if (!isScreenAct(tool)) return null;
+        PriyaAccessibilityService a = PriyaAccessibilityService.get();
+        if (a == null) return null;               // the tool itself reports "accessibility off"
+        boolean ok = ScreenGuard.mayAct(a, null); // -> ScreenGuardLogic.canAct(activePkg, null)
+        ScreenGuard.clearRefusal();
+        return ok ? null : SCREEN_BUSY;
+    }
+
     /** Runs one tool call and returns a short result string for the model. Never throws. */
     public String run(String name, JSONObject args) {
         try {
+            String sgRefused = screenGuardGate(name);   // v38-visible: never act while Sachin is using the screen
+            if (sgRefused != null) return sgRefused;
             switch (name) {
                 case "open_app":        return openApp(args.optString("app_name", ""));
                 case "youtube_play":    return youtubePlay(args.optString("query", ""));
