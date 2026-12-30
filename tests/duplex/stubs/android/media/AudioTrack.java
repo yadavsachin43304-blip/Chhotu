@@ -25,6 +25,8 @@ public class AudioTrack {
   public void release(){synchronized(lock){released=true; playing=false; lock.notifyAll();}}
   public int setVolume(float v){ synchronized(lock){vol=v;} qa.World.volEvent(v); return 0; }
   public int getPlaybackHeadPosition(){ synchronized(lock){ return (int) head; } }
+  // v38-merge: lipsync latency probe (AudioEngine uses getTimestamp); report frames already mixed out, now.
+  public boolean getTimestamp(AudioTimestamp ts){ synchronized(lock){ if(!playing && head==0) return false; ts.framePosition=head; ts.nanoTime=System.nanoTime(); return true; } }
   public int getUnderrunCount(){ synchronized(lock){ return underrunCount; } }
   public int write(byte[] b,int off,int n){
     if (qa.World.trackWriteThread==null) qa.World.trackWriteThread=Thread.currentThread();

@@ -11,7 +11,7 @@ OUT=${OUT:-/tmp/duplexqa-out}
 if [ -z "$NOBUILD" ]; then
 rm -rf "$OUT" && mkdir -p "$OUT"
 FILES="$SRC/AudioEngine.java $SRC/EchoRef.java $SRC/PriyaBus.java $SRC/SpeakerVerifier.java"
-for f in VoiceBands CallControl; do [ -f "$SRC/$f.java" ] && FILES="$FILES $SRC/$f.java"; done
+for f in VoiceBands CallControl LipSync; do [ -f "$SRC/$f.java" ] && FILES="$FILES $SRC/$f.java"; done
 $J/javac --release 8 -nowarn -encoding UTF-8 -d "$OUT" -cp /workspace/work/tools/android.jar \
   $(find "$H/stubs" "$H/test" -name '*.java') $FILES 2>&1 | grep -v "^Note" 
 [ ${PIPESTATUS[0]} -eq 0 ] || { echo "COMPILE FAILED"; exit 2; }
