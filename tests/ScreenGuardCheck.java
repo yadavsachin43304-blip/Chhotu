@@ -104,6 +104,17 @@ public class ScreenGuardCheck {
         g.end("j1");
         ok("end clears session", !g.session && g.allowed.isEmpty(), null);
 
+        // ---- outside a job: Sachin's own foreground orders are never refused (Maya's app in front included)
+        ok("no session: Maya app in front, coordinate tap allowed", n.canAct("com.priya.ai", null) == null, n.canAct("com.priya.ai", null));
+        ok("no session: Maya app node allowed", n.canAct("com.priya.ai", "com.priya.ai") == null, null);
+        ok("no session: no window info -> allowed", n.canAct("", null) == null && n.canAct(null, WA) == null, null);
+        ok("no session: any fg app allowed", n.canAct(INSTA, INSTA) == null, null);
+        ok("no session: keyboard over app allowed", n.canAct(WA, "com.android.systemui") == null, null);
+        ok("no session: node behind front app still refused", ("NOT_FOREGROUND:" + YT).equals(n.canAct(WA, YT)), n.canAct(WA, YT));
+        n.pause(ScreenGuardLogic.R_OWNER, "", t);
+        ok("no session: stray pause flag never blocks", n.canAct(WA, WA) == null, null);
+        ok("after end: Maya app tap allowed again", g.canAct("com.priya.ai", null) == null, null);
+
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAIL");
         if (fails != 0) System.exit(1);
     }

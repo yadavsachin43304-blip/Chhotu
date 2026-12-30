@@ -192,7 +192,14 @@ final class ScreenGuardLogic {
      * targetPkg = package of the window the node / gesture is meant for (null for a plain coordinate gesture).
      */
     String canAct(String activePkg, String targetPkg) {
-        if (paused) return "PAUSED";
+        if (session && paused) return "PAUSED";
+        if (!session) {
+            // v38-visible: outside a job Sachin is giving the order himself with the app in front (Maya's own screen
+            // included): never refuse it. Only a node sitting in a window BEHIND the front app stays refused.
+            if (activePkg == null || activePkg.isEmpty() || targetPkg == null || targetPkg.isEmpty()) return null;
+            if (!targetPkg.equals(activePkg) && !system.contains(targetPkg) && !targetPkg.equals(mayaPkg)) return "NOT_FOREGROUND:" + targetPkg;
+            return null;
+        }
         if (activePkg == null || activePkg.isEmpty()) return "NO_WINDOW";
         if (activePkg.equals(mayaPkg)) return "MAYA_APP";
         if (targetPkg != null && !targetPkg.isEmpty() && !targetPkg.equals(activePkg) && !system.contains(targetPkg)) {
