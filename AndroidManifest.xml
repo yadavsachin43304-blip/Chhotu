@@ -75,6 +75,13 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- v38-call: visible call screen -->
+        <activity
+            android:name=".CallScreenActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait" />
+
         <service
             android:name=".PriyaService"
             android:exported="false"
